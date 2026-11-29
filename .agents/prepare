@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Delta runs this once in each new managed checkout, before the agent starts.
+# It is also safe to re-run by hand (`.agents/prepare`) to refresh a checkout.
+#
+# What it does:
+#   1. Checks for Node.js >= 20 (matches the Dockerfile's node:20 build image).
+#   2. Makes sure pnpm is available (via corepack if it is not on PATH).
+#   3. Installs dependencies from pnpm-lock.yaml without modifying it.
+#   4. Creates a git-ignored .env.local for local development if missing.
+#   5. Optionally installs Playwright's Chromium (SETUP_PLAYWRIGHT=1).
+#
+# It never writes secrets: the Supabase project id and anon key are committed in
+# src/utils/supabase/info.tsx, and the only env var the app reads is VITE_APP_URL.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+log() { printf '[prepare] %s\n' "$*"; }
+die() { printf '[prepare] error: %s\n' "$*" >&2; exit 1; }
+
+# --- Node.js ---------------------------------------------------------------
+command -v node >/dev/null 2>&1 || die "node not found. Install Node.js >= 20 (https://nodejs.org)."
+node_major="$(node -p 'process.versions.node.split(".")[0]')"
+[ "$node_major" -ge 20 ] || die "Node.js >= 20 required, found $(node -v)."
+
+# --- pnpm ------------------------------------------------------------------
+# The project mandates pnpm (see pnpm-lock.yaml and .agent/rules/instructions.md).
+if ! command -v pnpm >/dev/null 2>&1; then
+  command -v corepack >/dev/null 2>&1 || die "pnpm not found and corepack is unavailable. Install pnpm: https://pnpm.io/installation"
+  log "pnpm not found; enabling via corepack"
+  corepack enable
+  corepack prepare pnpm@latest --activate
+fi
+log "node $(node -v), pnpm $(pnpm -v)"
+
+# --- Dependencies ----------------------------------------------------------
+# --frozen-lockfile mirrors the Dockerfile and fails rather than rewriting the lockfile.
+# .npmrc points the @jsr scope at https://npm.jsr.io, so network access to it is required.
+log "installing dependencies"
+pnpm install --frozen-lockfile
+
+# --- Local environment -----------------------------------------------------
+# .env.local is git-ignored (.env.*). Default to the Vite dev server origin so
+# password-reset redirects come back to localhost instead of production.
+if [ ! -e .env.local ]; then
+  log "creating .env.local"
+  {
+    echo "# Local development overrides (git-ignored). See .env.example."
+    echo "VITE_APP_URL=http://localhost:5173"
+  } > .env.local
+else
+  log ".env.local already exists; leaving it alone"
+fi
+
+# --- Playwright (opt-in) ---------------------------------------------------
+# The e2e suite (tests/*.spec.ts) needs a browser download and a running app at
+# BASE_URL (default http://localhost:8092, i.e. `docker compose up`), so it is
+# not installed by default.
+if [ "${SETUP_PLAYWRIGHT:-0}" = "1" ]; then
+  log "installing Playwright chromium"
+  pnpm exec playwright install chromium
+fi
+
+log "done"

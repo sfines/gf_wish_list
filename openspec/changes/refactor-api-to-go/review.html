@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review: refactor-api-to-go</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#5c6570; --line:#d9dde3; --card:#f6f8fa; --accent:#0b5fff; --warn:#b54708; --warnbg:#fff4e5; --ok:#067647; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --fg:#e8eaed; --muted:#9aa4b0; --line:#2c333b; --card:#1c2128; --accent:#6ea0ff; --warn:#f5b461; --warnbg:#2b2113; --ok:#4cc38a; --bad:#ff7b72; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; } h2 { margin: 40px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 1.3rem; }
+  h3 { margin: 24px 0 6px; font-size: 1.05rem; } p, li { max-width: 80ch; }
+  code { background: var(--card); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  nav { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 16px 0; }
+  nav a { margin-right: 14px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: .9rem; }
+  .badge { display:inline-block; padding: 1px 8px; border-radius: 999px; font-size: .78rem; font-weight: 600; border: 1px solid var(--line); }
+  .ok { color: var(--ok); } .breaking { color: var(--bad); border-color: var(--bad); }
+  .callout { background: var(--warnbg); border: 1px solid var(--warn); border-radius: 8px; padding: 4px 16px 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px 10px; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: .93rem; } th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--card); }
+  figure { margin: 14px 0 24px; } figcaption { color: var(--muted); font-size: .9rem; margin-bottom: 6px; }
+  .mermaid { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; text-align: center; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--muted); font-size: .85rem; } pre { overflow-x: auto; background: var(--card); padding: 10px; border-radius: 6px; font-size: .82rem; }
+  .scn { margin: 4px 0 4px 16px; color: var(--muted); font-size: .92rem; } .scn b { color: var(--fg); }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>refactor-api-to-go</h1>
+  <div class="meta">OpenSpec change &middot; schema <code>spec-driven</code> &middot; generated 2026-11-29 &middot;
+    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: decisions resolved, awaiting approval</span> &middot; <span class="badge">tasks: 0/15</span></div>
+  <p><strong>Summary.</strong> Replace the Deno/TypeScript Supabase Edge Function that serves the wishlist API with a Go service on Google Cloud Run. The 14 routes, request bodies and response shapes stay the same, so the front-end only changes its base URL. Supabase Auth and Postgres (including row-level security) stay in place. Source of truth: <code>proposal.md</code>, <code>design.md</code>, <code>tasks.md</code>, <code>specs/wishlist-api/spec.md</code> in this folder.</p>
+  <nav><a href="#decisions">Decisions needed</a><a href="#why">Why &amp; what</a><a href="#impact">Impact</a><a href="#diagrams">Diagrams</a><a href="#reqs">Requirements</a><a href="#design">Design decisions</a><a href="#risks">Risks &amp; migration</a><a href="#tasks">Tasks</a></nav>
+</header>
+
+<section id="decisions">
+<h2>1. Decisions needed from you</h2>
+<p>All four open questions are answered (recommendations accepted). Two items need information only you or the live systems have; they are tracked as tasks, not left implicit.</p>
+<table>
+<tr><th>#</th><th>Question</th><th>Decision</th><th>Status</th></tr>
+<tr><td>1</td><td>Claim behavior (<code>claimed</code> vs <code>purchased</code>; anon claim vs owner-only RLS)</td><td>Spec uses <code>claimed</code>; any share-link visitor may toggle it. If production blocks it, add a narrow claim-only policy or function; never loosen general item updates.</td><td>Decided. <strong>Verification pending:</strong> task 1.1 dumps the live schema (needs Supabase access).</td></tr>
+<tr><td>2</td><td>Status codes</td><td>Accurate codes (401, 403, 404, 409) with the same <code>{ "error" }</code> body.</td><td>Decided</td></tr>
+<tr><td>3</td><td>Cloud Run project and region</td><td>Reuse <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code> from <code>deploy-cloud-run.sh</code> (default <code>us-central1</code>); match the Supabase project's region.</td><td>Decided. <strong>Pending:</strong> your Supabase region and GCP project id (task 4.2).</td></tr>
+<tr><td>4</td><td>Delivery</td><td>This proposal on its own branch and PR. OpenSpec 2.x layout migration is a separate change.</td><td>Decided</td></tr>
+</table>
+</section>
+
+<section id="why">
+<h2>2. Why and what changes</h2>
+<h3>Why</h3>
+<p>The backend is one ~400-line Deno function (<code>supabase/functions/server/index.ts</code>) plus an unused legacy Hono/KV copy under <code>src/supabase/functions/server/</code> that breaks <code>pnpm typecheck</code>. The maintainer wants the backend in Go. Supabase Edge Functions only run Deno, so the API needs its own host; the project already deploys to Cloud Run.</p>
+<h3>What changes</h3>
+<ul>
+  <li>New Go service in <code>api/</code> implementing the existing 14 routes with the same paths, bodies and response shapes.</li>
+  <li>Deployed as a Cloud Run <em>service</em> (container), not a Cloud Run function.</li>
+  <li>Supabase Auth and Postgres, including RLS, are kept. Login, session and password reset stay browser-to-Supabase via supabase-js.</li>
+  <li>Front-end base URL configurable through <code>VITE_API_URL</code> (fallback to the current URL for instant rollback).</li>
+  <li>HTTP contract test suite run against both the old and the new implementation before cutover.</li>
+  <li>Accurate status codes (401 / 403 / 404 / 409) with the same <code>{ "error": string }</code> body.</li>
+  <li><span class="badge breaking">BREAKING (internal)</span> Remove the Deno function, <code>supabase/functions/_shared/</code>, the legacy Hono/KV code and the unused <code>kv_store_a8f4bfaf</code> table after cutover.</li>
+</ul>
+<p><strong>Capabilities:</strong> new <code>wishlist-api</code>; no modified capabilities (no main specs exist yet).</p>
+</section>
+
+<section id="impact">
+<h2>3. Impact</h2>
+<table>
+<tr><th>Area</th><th>Change</th></tr>
+<tr><td>New</td><td><code>api/</code> (Go module, Dockerfile), Cloud Run deploy script, contract tests, local compose service</td></tr>
+<tr><td>Changed</td><td><code>src/utils/api.ts</code> (base URL), <code>.env.example</code>, <code>docker-compose.yml</code>, <code>deploy-cloud-run.sh</code> or sibling, <code>.agents/prepare</code> and the setup skill (Go toolchain)</td></tr>
+<tr><td>Removed (after cutover)</td><td><code>supabase/functions/server/</code>, <code>supabase/functions/_shared/</code>, <code>src/supabase/functions/server/</code>, table <code>kv_store_a8f4bfaf</code></td></tr>
+<tr><td>Unchanged</td><td>Supabase Auth flows, schema and RLS (other than the flagged follow-ups), client-side OG image fetching</td></tr>
+<tr><td>Secrets (Secret Manager)</td><td><code>DATABASE_URL</code>, <code>SUPABASE_JWT_SECRET</code>; nothing secret is committed</td></tr>
+<tr><td>Out of scope (separate changes)</td><td>Public-read RLS policy (<code>share_token IS NOT NULL</code> exposes every wishlist to anyone with the anon key); hardcoded RapidAPI key in <code>src/utils/fetchOgImage.ts</code>; server-side OG fetching</td></tr>
+</table>
+</section>
+
+<section id="diagrams">
+<h2>4. Diagrams</h2>
+
+<h3>4.1 Architecture: current vs proposed</h3>
+<figure><figcaption>Current: the browser calls a Deno edge function that proxies to PostgREST with the user's JWT.</figcaption>
+<pre class="mermaid">
+flowchart LR
+  B["Browser (React + supabase-js)"]
+  subgraph SB["Supabase"]
+    EF["Edge Function 'server' (Deno)"]
+    AU["Auth (GoTrue)"]
+    PR["PostgREST"]
+    DB[("Postgres + RLS")]
+  end
+  B -- "login, session, reset" --> AU
+  B -- "REST /functions/v1/server/*" --> EF
+  EF -- "user JWT" --> PR
+  PR --> DB
+  EF -- "signup" --> AU
+</pre>
+</figure>
+
+<figure><figcaption>Proposed: the Edge Function is replaced by a Go service on Cloud Run that talks to Postgres directly and keeps RLS.</figcaption>
+<pre class="mermaid">
+flowchart LR
+  B["Browser (React + supabase-js)"]
+  subgraph GCP["Google Cloud"]
+    API["Go API (Cloud Run)"]
+    SM["Secret Manager"]
+  end
+  subgraph SB["Supabase"]
+    AU["Auth (GoTrue)"]
+    POOL["Pooler"]
+    DB[("Postgres + RLS")]
+  end
+  B -- "login, session, reset" --> AU
+  B -- "REST via VITE_API_URL" --> API
+  API -- "pgx, SET LOCAL ROLE + JWT claims" --> POOL
+  POOL --> DB
+  API -- "signup" --> AU
+  SM -. "DATABASE_URL, JWT secret" .-> API
+</pre></figure>
+
+<h3>4.2 Sequence diagrams</h3>
+<figure><figcaption>Authenticated request, e.g. <code>GET /wishlists</code>. RLS is applied by setting role and claims inside the transaction.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as Browser
+  participant A as Go API
+  participant D as Postgres
+  U->>A: GET /wishlists (Bearer JWT)
+  A->>A: verify JWT signature and expiry
+  alt invalid or missing
+    A-->>U: 401 {"error"}
+  else valid
+    A->>D: BEGIN
+    A->>D: SET LOCAL ROLE authenticated
+    A->>D: set_config request.jwt.claims
+    A->>D: SELECT wishlists and items (RLS filters rows)
+    A->>D: SELECT followed wishlists
+    A->>D: COMMIT
+    A-->>U: 200 {wishlists, following}
+  end
+</pre></figure>
+
+<figure><figcaption>Sign-up is proxied to Supabase Auth, as today.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as Browser
+  participant A as Go API
+  participant G as Supabase Auth
+  U->>A: POST /signup {email, password, name}
+  A->>G: POST /auth/v1/signup (data.full_name = name)
+  alt accepted
+    G-->>A: user and session
+    A-->>U: 200 sign-up payload
+  else rejected
+    G-->>A: error
+    A-->>U: 4xx {"error"}
+  end
+</pre></figure>
+
+<figure><figcaption>Anonymous share-link read and claim. The claim UPDATE touches only <code>claimed</code>; production RLS must allow it (decision 1, task 1.1).</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor V as Visitor
+  participant A as Go API
+  participant D as Postgres
+  V->>A: GET /wishlists/shared/{token} (anon key)
+  A->>D: SELECT as role anon, by share_token
+  D-->>A: wishlist and items
+  A-->>V: 200 wishlist
+  V->>A: PATCH .../items/{id}/claim {claimed: true}
+  A->>D: UPDATE items SET claimed = true
+  D-->>A: row (or 0 rows if RLS blocks)
+  A-->>V: 200 item (or error)
+</pre></figure>
+
+<h3>4.3 Entity-relationship (from <code>supabase/migrations/</code>)</h3>
+<figure><figcaption>Tables the API reads and writes. The live database may differ: <code>claimed</code> vs the function's <code>purchased</code>/<code>purchased_by</code> (task 1.1). <code>kv_store</code> is dropped after cutover.</figcaption>
+<pre class="mermaid">
+erDiagram
+  AUTH_USERS ||--o{ WISHLISTS : owns
+  AUTH_USERS ||--o{ WISHLIST_FOLLOWERS : follows
+  WISHLISTS ||--o{ ITEMS : contains
+  WISHLISTS ||--o{ WISHLIST_FOLLOWERS : "followed by"
+  AUTH_USERS {
+    uuid id PK
+  }
+  WISHLISTS {
+    uuid id PK
+    uuid user_id FK
+    text name
+    text description
+    text share_token UK
+    timestamptz created_at
+  }
+  ITEMS {
+    uuid id PK
+    uuid wishlist_id FK
+    text title
+    text description
+    text url
+    text image_url
+    text_array image_urls
+    boolean claimed "live DB may use purchased"
+    timestamptz created_at
+  }
+  WISHLIST_FOLLOWERS {
+    uuid id PK
+    uuid wishlist_id FK
+    uuid user_id FK
+    timestamptz created_at
+  }
+  KV_STORE_A8F4BFAF {
+    text key PK
+    jsonb value "removed after cutover"
+  }
+</pre></figure>
+
+<h3>4.4 Class diagram (planned Go types in <code>api/</code>)</h3>
+<figure><figcaption>Handlers depend on a <code>Store</code> interface; only <code>PgStore</code> knows about transactions and RLS.</figcaption>
+<pre class="mermaid">
+classDiagram
+  class Config {
+    +string DatabaseURL
+    +string SupabaseURL
+    +string AnonKey
+    +string JWTSecret
+    +string Port
+    +LoadConfig() Config
+  }
+  class Server {
+    +http.ServeMux mux
+    +Store store
+    +AuthClient auth
+    +ServeHTTP(w, r)
+  }
+  class Claims {
+    +string Sub
+    +string Role
+    +time Exp
+  }
+  class AuthMiddleware {
+    +Verify(token) Claims
+    +Wrap(next) http.Handler
+  }
+  class Store {
+    &lt;&lt;interface&gt;&gt;
+    +ListWishlists(ctx, user) WishlistLists
+    +CreateWishlist(ctx, user, input) Wishlist
+    +GetWishlist(ctx, id) Wishlist
+    +GetByToken(ctx, token) Wishlist
+    +UpdateItem(ctx, id, patch) Item
+    +SetClaimed(ctx, id, claimed) Item
+    +Follow(ctx, user, wishlistID) error
+  }
+  class PgStore {
+    +pgxpool.Pool pool
+    +WithUser(ctx, claims, fn) error
+  }
+  class AuthClient {
+    +SignUp(email, password, name) SignUpResult
+  }
+  class Wishlist {
+    +string ID
+    +string UserID
+    +string Name
+    +string ShareToken
+    +Item[] Items
+  }
+  class Item {
+    +string ID
+    +string Title
+    +string ImageURL
+    +string[] ImageURLs
+    +bool Claimed
+  }
+  class APIError {
+    +int Status
+    +string Message
+  }
+  Server --> Store
+  Server --> AuthMiddleware
+  Server --> AuthClient
+  AuthMiddleware --> Claims
+  PgStore ..|> Store
+  Store --> Wishlist
+  Wishlist "1" o-- "*" Item
+  Server ..> APIError
+  Server --> Config
+</pre></figure>
+
+<h3>4.5 State diagrams</h3>
+<figure><figcaption>Item claim lifecycle (<code>PATCH .../claim</code>).</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> Available: item created
+  Available --> Claimed: claim true
+  Claimed --> Available: claim false
+  Available --> [*]: item deleted
+  Claimed --> [*]: item deleted
+</pre></figure>
+
+<figure><figcaption>Rollout of the backend, with rollback by unsetting <code>VITE_API_URL</code>.</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> DenoOnly
+  DenoOnly: Deno function serves all traffic
+  DenoOnly --> BothDeployed: deploy Go service, contract suite passes
+  BothDeployed: Go deployed, front-end still on Deno
+  BothDeployed --> GoPrimary: set VITE_API_URL to Cloud Run
+  GoPrimary: Go serves traffic, Deno kept as fallback
+  GoPrimary --> BothDeployed: rollback, unset VITE_API_URL
+  GoPrimary --> GoOnly: stable period, delete Deno and legacy code
+  GoOnly --> [*]
+</pre></figure>
+</section>
+
+<section id="reqs">
+<h2>5. Requirements: <code>wishlist-api</code> (ADDED)</h2>
+<p class="meta">Purpose: the HTTP API the Wishlist front-end uses to manage wishlists, items, claims, images and follows, independent of implementation language or host. Full text with scenarios: <code>specs/wishlist-api/spec.md</code>.</p>
+<table>
+<tr><th>Requirement</th><th>Summary</th><th>Scenarios</th></tr>
+<tr><td>Request authentication</td><td>Identity comes from a Supabase bearer token; missing or invalid tokens get 401.</td><td>missing token; expired or forged token</td></tr>
+<tr><td>Ownership enforced by data layer</td><td>Only the owner may mutate a wishlist or its items, enforced by RLS.</td><td>non-owner edit leaves data unchanged</td></tr>
+<tr><td>Sign up</td><td><code>POST /signup</code> creates an Auth user with <code>name</code> as full name.</td><td>success; rejected sign-up</td></tr>
+<tr><td>List wishlists</td><td><code>GET /wishlists</code> returns <code>{wishlists, following}</code>, owned newest first, with items.</td><td>owned and followed; new user</td></tr>
+<tr><td>Create wishlist</td><td><code>POST /wishlists</code> creates with a generated <code>share_token</code> and <code>items: []</code>.</td><td>create succeeds</td></tr>
+<tr><td>Read wishlist</td><td><code>GET /wishlists/:id</code> and <code>/shared/:token</code> return wishlist plus items.</td><td>read by token; unknown wishlist (404)</td></tr>
+<tr><td>Update and delete wishlist</td><td><code>PATCH</code> returns updated row; <code>DELETE</code> cascades and returns <code>{success:true}</code>.</td><td>owner renames; owner deletes</td></tr>
+<tr><td>Add item</td><td><code>POST .../items</code>; title defaults to <code>New Item</code>; <code>ogImageUrl</code> stored as <code>image_url</code>.</td><td>title defaulting; image fields persisted</td></tr>
+<tr><td>Update and delete item</td><td>Partial <code>PATCH</code> of present fields only; <code>DELETE</code> returns <code>{success:true}</code>.</td><td>partial update</td></tr>
+<tr><td>Claim an item</td><td><code>PATCH .../claim</code> sets only <code>claimed</code>. <em>See decision 1.</em></td><td>claim; release; claim cannot change other fields</td></tr>
+<tr><td>Select item image</td><td><code>PATCH .../image</code> sets <code>image_url</code> and returns <code>{wishlist}</code>.</td><td>image selected</td></tr>
+<tr><td>Follow / unfollow</td><td><code>POST</code>, <code>DELETE</code>, <code>GET</code> on <code>/follow</code>; no duplicate follows.</td><td>follow then status; duplicate follow</td></tr>
+<tr><td>Error and CORS conventions</td><td>Failures return <code>{error}</code>; CORS headers on all responses; <code>OPTIONS</code> needs no auth.</td><td>preflight; unknown route (404)</td></tr>
+</table>
+</section>
+
+<section id="design">
+<h2>6. Design decisions</h2>
+<table>
+<tr><th>Decision</th><th>Why</th><th>Alternatives considered</th></tr>
+<tr><td>One Cloud Run <em>service</em></td><td>14 routes fit a single service; matches existing Cloud Run use; scales to zero.</td><td>Cloud Run function with an internal router (no benefit)</td></tr>
+<tr><td>Go <code>net/http</code> with 1.22 <code>ServeMux</code> patterns</td><td>Standard library is enough for the route count.</td><td>chi, gin (unneeded)</td></tr>
+<tr><td><code>pgx</code> with per-request <code>SET LOCAL ROLE</code> and JWT claims</td><td>Keeps RLS as the single source of authorization truth.</td><td>PostgREST over HTTP (extra hop); privileged role with checks in Go (can drift from RLS)</td></tr>
+<tr><td>Supabase transaction pooler</td><td>Cloud Run creates many short-lived instances; <code>SET LOCAL</code> is safe in transaction mode.</td><td>Direct connections (risk of exhausting Postgres)</td></tr>
+<tr><td>Local HS256 JWT verification</td><td>No per-request network call; anon key is HS256 today.</td><td>Call <code>/auth/v1/user</code> each request (latency); JWKS later</td></tr>
+<tr><td>Sign-up proxied to Supabase Auth</td><td>Preserves behavior without reimplementing auth.</td><td>Native Go auth (out of scope)</td></tr>
+<tr><td>Accurate status codes, same <code>{error}</code> body</td><td>Makes the existing <code>status === 401</code> branch reachable.</td><td>400 for everything (see decision 2)</td></tr>
+<tr><td>Claim path changes only <code>claimed</code></td><td>Narrow <code>SECURITY DEFINER</code> function or column-restricted policy if RLS blocks non-owners.</td><td>Loosening <code>items</code> updates (lets anyone edit items)</td></tr>
+<tr><td>Hosting config from <code>deploy-cloud-run.sh</code></td><td>Reuses <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code>; region matched to Supabase.</td><td>New config scheme</td></tr>
+<tr><td><code>VITE_API_URL</code> with fallback</td><td>Instant rollback and incremental cutover.</td><td>Hard cutover</td></tr>
+<tr><td>Contract suite first (TDD)</td><td>Same suite proves parity on Deno and Go.</td><td>Unit tests only</td></tr>
+</table>
+</section>
+
+<section id="risks">
+<h2>7. Risks, migration and rollback</h2>
+<table>
+<tr><th>Risk</th><th>Mitigation</th></tr>
+<tr><td>Production schema differs from <code>supabase/migrations/</code> (e.g. <code>purchased</code> vs <code>claimed</code>)</td><td>Dump live schema and policies first; add a reconciling migration</td></tr>
+<tr><td>RLS needs correct role and claims in every transaction</td><td>Single <code>WithUser</code> helper; non-owner contract tests</td></tr>
+<tr><td>New operational surface (service, secrets, pooler)</td><td>Reuse Cloud Run tooling; document in the setup skill</td></tr>
+<tr><td>Latency if regions differ</td><td>Deploy in the Supabase project's region</td></tr>
+<tr><td>Unauthenticated claim may be blocked by production RLS</td><td>Confirm during schema reconciliation; fix with the narrow claim function, not looser item updates</td></tr>
+</table>
+<h3>Migration plan</h3>
+<ol>
+  <li>Reconcile schema; write the contract suite against the Deno function.</li>
+  <li>Implement the Go service until the suite passes; deploy to Cloud Run.</li>
+  <li>Ship the front-end with <code>VITE_API_URL</code> pointing at Cloud Run; keep Deno deployed.</li>
+  <li>Monitor; <strong>roll back</strong> by unsetting <code>VITE_API_URL</code>.</li>
+  <li>After a stable period delete the Deno function, legacy Hono/KV code and the <code>kv_store</code> table.</li>
+</ol>
+</section>
+
+<section id="tasks">
+<h2>8. Tasks (0 of 15 complete)</h2>
+<div class="card"><h3>1. Establish the contract</h3><ul>
+<li>&#9744; 1.1 Dump live schema and RLS; confirm <code>claimed</code> vs <code>purchased</code>; record differences</li>
+<li>&#9744; 1.2 Reconciling migration if needed, including a claim-only policy or function; verify <code>supabase db reset</code> reproduces live schema and a non-owner can change only <code>claimed</code></li>
+<li>&#9744; 1.3 Contract suite for every spec scenario; passes against the Deno function</li>
+<li>&#9744; 1.4 Document running the suite in the setup skill</li></ul></div>
+<div class="card"><h3>2. Go service skeleton</h3><ul>
+<li>&#9744; 2.1 <code>api/</code> module, <code>/healthz</code>, config, graceful shutdown; build and tests pass</li>
+<li>&#9744; 2.2 JWT middleware, CORS and error helpers with unit tests</li>
+<li>&#9744; 2.3 Per-request transaction helper; test <code>auth.uid()</code> and non-owner update affects zero rows</li></ul></div>
+<div class="card"><h3>3. Routes</h3><ul>
+<li>&#9744; 3.1 Wishlist routes</li><li>&#9744; 3.2 Item routes (add, update, delete, claim, image)</li>
+<li>&#9744; 3.3 Follow routes and sign-up proxy</li><li>&#9744; 3.4 Full contract suite passes with identical JSON shapes</li></ul></div>
+<div class="card"><h3>4. Deployment and front-end</h3><ul>
+<li>&#9744; 4.1 <code>api/Dockerfile</code>; local run answers <code>/healthz</code></li>
+<li>&#9744; 4.2 Cloud Run deploy script reusing <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code> (region matched to Supabase) with Secret Manager; deployed revision passes the suite</li>
+<li>&#9744; 4.3 <code>VITE_API_URL</code> in <code>api.ts</code>, <code>.env.example</code>, compose; <code>pnpm test</code> passes</li>
+<li>&#9744; 4.4 Update <code>.agents/prepare</code> and setup skill for Go</li></ul></div>
+<div class="card"><h3>5. Cutover and cleanup</h3><ul>
+<li>&#9744; 5.1 Point production at Go; verify all flows end to end</li>
+<li>&#9744; 5.2 Delete Deno and legacy code and the <code>kv_store</code> table; <code>pnpm typecheck</code> has no <code>Deno</code> errors</li></ul></div>
+<p class="meta">Follow-ups: separate changes for the public-read RLS policy and server-side OG fetching (including rotating the exposed RapidAPI key).</p>
+</section>
+
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  // Keep each diagram's source readable offline: copy it into a <details> block before rendering.
+  document.querySelectorAll('pre.mermaid').forEach(el => {
+    const d = document.createElement('details');
+    const s = document.createElement('summary'); s.textContent = 'Diagram source';
+    const pre = document.createElement('pre'); pre.textContent = el.textContent.trim();
+    d.append(s, pre); el.after(d);
+  });
+  const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', securityLevel: 'strict' });
+  mermaid.run({ querySelector: 'pre.mermaid' }).catch(e => { console.error('mermaid', e); document.title = 'MERMAID ERROR'; });
+</script>
+</body>
+</html>

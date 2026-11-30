@@ -65,7 +65,7 @@ const App = () => {
     setIsLoadingShared(true);
     try {
       const data = await getSharedWishlist(shareToken);
-      setSharedWishlist(data.wishlist);
+      setSharedWishlist(data);
     } catch (error) {
       console.error('Error loading shared wishlist:', error);
     } finally {

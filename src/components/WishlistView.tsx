@@ -306,7 +306,7 @@ export function WishlistView({
         description: wishlistDescription,
       });
       if (onUpdate) {
-        onUpdate(data.wishlist);
+        onUpdate(data);
       }
       setIsEditTitleDialogOpen(false);
       toast.success("Wishlist updated!");
@@ -332,6 +332,7 @@ export function WishlistView({
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Edit wishlist details"
                   onClick={() => setIsEditTitleDialogOpen(true)}
                 >
                   <Pencil className="h-4 w-4" />

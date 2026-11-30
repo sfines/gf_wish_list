@@ -9,6 +9,20 @@ const createTestUser = () => {
   };
 };
 
+// 1x1 transparent PNG. Product image URLs are served from a CDN, and real
+// listings come and go (the ones these tests used began answering 404), which
+// made the image-selection tests depend on a third party. Serving a stub keeps
+// them deterministic: what is under test is the selection UI, not Amazon.
+const STUB_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=",
+  "base64"
+);
+async function stubProductImages(page: Page) {
+  await page.route("https://m.media-amazon.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: STUB_PNG })
+  );
+}
+
 async function signUp(page: Page) {
   const user = createTestUser();
   await page.goto("/");
@@ -188,8 +202,12 @@ test.describe("Wishlist End-to-End Tests", () => {
   test("user can select a different image for a wishlist item", async ({
     page,
   }) => {
+    await stubProductImages(page);
     // Mock RapidAPI response to ensure multiple images are returned
-    await page.route("*rapidapi.com*", async (route) => {
+    // A regex: a glob "*rapidapi.com*" cannot match a full URL because `*` does
+    // not cross "/", so the mock would never apply and the test would call the
+    // real API.
+    await page.route(/rapidapi\.com/, async (route) => {
       const json = {
         status: "success",
         title: "Michael Kors Malone Billfold",
@@ -237,6 +255,7 @@ test.describe("Wishlist End-to-End Tests", () => {
     // Enable console logging
     page.on('console', msg => console.log(`BROWSER LOG: ${msg.text()}`));
 
+    await stubProductImages(page);
     // Mock RapidAPI response to ensure we get multiple images
     await page.route("**/product-details?asin=B0DQRH6LR4&country=us", async (route) => {
       console.log("Mocking RapidAPI response");

@@ -186,12 +186,30 @@ A request body that is not valid JSON SHALL yield 400, a body sent with a media 
 - **WHEN** a client posts `{}` to `POST /wishlists`
 - **THEN** the API responds 422 and `detail` mentions `name`
 
+### Requirement: Item URLs are web URLs
+The item members `url`, `image_url` and every entry of `image_urls` SHALL be absolute `http` or `https` URLs with a host, or empty/null to clear them. Any other value (for example `javascript:`, `data:`, `vbscript:`, `file:`, a relative or scheme-relative URL, or one with surrounding whitespace) SHALL yield 422 on both create and update, and nothing SHALL be stored. Item links are shown to every visitor of a shared wishlist, so a stored script URL would run in a visitor's session.
+
+#### Scenario: Script URL on create
+- **WHEN** an owner posts an item whose `url` is `javascript:alert(1)`
+- **THEN** the API responds 422 naming `url` and the item is not created
+
+#### Scenario: Script URL on update
+- **WHEN** an owner patches an item with `image_urls` containing `data:text/html,x`
+- **THEN** the API responds 422 and the item is unchanged
+
 ### Requirement: Success response conventions
-Successful responses with a body SHALL use `Content-Type: application/json`, 204 responses SHALL have no body, and every non-preflight response SHALL carry `Cache-Control: no-store`.
+Successful responses with a body SHALL use `Content-Type: application/json`, 204 responses SHALL have no body, every non-preflight response SHALL carry `Cache-Control: no-store`, and every response SHALL carry `X-Content-Type-Options: nosniff`.
 
 #### Scenario: Cache headers
 - **WHEN** a client calls `GET /wishlists`
-- **THEN** the response has `Content-Type: application/json` and `Cache-Control: no-store`
+- **THEN** the response has `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`
+
+### Requirement: Logs never contain capabilities
+The request log SHALL record the matched route template (for example `/wishlists/shared/{token}`), never the raw request path, and SHALL record `unmatched` for paths that match no route. A share token is a bearer capability and a path may contain arbitrary client-chosen text.
+
+#### Scenario: Share-link read is logged without its token
+- **WHEN** a visitor calls `GET /wishlists/shared/abc123`
+- **THEN** the log line has `path=/wishlists/shared/{token}` and the string `abc123` appears nowhere in the log
 
 ### Requirement: Errors use RFC 9457 problem details
 Every error response SHALL have media type `application/problem+json` and a body that is an RFC 9457 problem details object with `type`, `title`, `status` (equal to the HTTP status), `detail` and `instance`. The body SHALL NOT contain raw database, Supabase or stack-trace text.

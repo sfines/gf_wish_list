@@ -532,6 +532,32 @@ func TestValidation(t *testing.T) {
 	})
 }
 
+// Item URLs are shown to every visitor of a shared wishlist as links and images,
+// so a stored javascript: or data: URL would run in a visitor's session.
+func TestItem_RejectsNonWebURLs(t *testing.T) {
+	u, _ := newUser(t)
+	w := createWishlist(t, u, "W")
+	id := str(w, "id")
+	for _, field := range []string{"url", "image_url"} {
+		for _, bad := range []string{"javascript:alert(document.cookie)", "data:text/html,x", "//evil.example/x", "https://"} {
+			assertError(t, call(t, "POST", "/wishlists/"+id+"/items", u, map[string]any{field: bad}), 422)
+		}
+	}
+	assertError(t, call(t, "POST", "/wishlists/"+id+"/items", u,
+		map[string]any{"image_urls": []string{"https://ok.example/a.png", "javascript:x"}}), 422)
+
+	// Nothing was stored, and a later PATCH cannot introduce one either.
+	it := addItem(t, u, id, map[string]any{"title": "T", "url": "https://example.com/p"})
+	assertError(t, call(t, "PATCH", "/wishlists/"+id+"/items/"+str(it, "id"), u, map[string]any{"url": "javascript:x"}), 422)
+
+	got := call(t, "GET", "/wishlists/"+id, u, nil)
+	wantStatus(t, got, 200)
+	items, _ := got.obj(t)["items"].([]any)
+	if len(items) != 1 || str(items[0].(map[string]any), "url") != "https://example.com/p" {
+		t.Fatalf("a rejected request changed the wishlist: %s", got.raw)
+	}
+}
+
 // ---- Response conventions and CORS ----------------------------------------------------------------------
 
 func TestResponses_Headers(t *testing.T) {

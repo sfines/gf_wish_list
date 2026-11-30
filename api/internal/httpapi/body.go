@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -140,6 +141,44 @@ func stringList(obj map[string]json.RawMessage, name string, maxItems, maxLen in
 		list = []string{}
 	}
 	return list, true, nil
+}
+
+// checkWebURL accepts only absolute http(s) URLs with a host. Item URLs become
+// links and images shown to every visitor of a shared wishlist, so schemes
+// such as javascript:, data: or vbscript: must never be stored. The empty
+// string is allowed and means "no URL". Surrounding whitespace is rejected
+// rather than trimmed, because browsers ignore leading control characters
+// when reading a scheme.
+func checkWebURL(name, s string) *bodyError {
+	if s == "" {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || s != strings.TrimSpace(s) || u.Hostname() == "" ||
+		(!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
+		return invalid("%q must be an absolute http or https URL.", name)
+	}
+	return nil
+}
+
+// urlField is stringField for a member that must be a web URL.
+func urlField(obj map[string]json.RawMessage, name string, max int, nullable bool) (val *string, present bool, err *bodyError) {
+	val, present, err = stringField(obj, name, max, nullable)
+	if err == nil && val != nil {
+		err = checkWebURL(name, *val)
+	}
+	return val, present, err
+}
+
+// urlList is stringList for a member whose entries must all be web URLs.
+func urlList(obj map[string]json.RawMessage, name string, maxItems, maxLen int) (vals []string, present bool, err *bodyError) {
+	vals, present, err = stringList(obj, name, maxItems, maxLen)
+	for _, v := range vals {
+		if err == nil {
+			err = checkWebURL(name, v)
+		}
+	}
+	return vals, present, err
 }
 
 // isUUID reports whether s is a canonical UUID. Anything else cannot name a

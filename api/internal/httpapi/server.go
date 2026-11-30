@@ -79,51 +79,57 @@ func segments(path string) []string {
 	return strings.Split(strings.TrimPrefix(path, "/"), "/")
 }
 
-// match maps a path to its methods and path parameters. A hand-written
+// match maps a path to its methods, path parameters and route template
+// (for example "/wishlists/{id}/items/{itemId}"). The template, never the raw
+// path, is what gets logged: a path can carry a share token (a bearer
+// capability) or arbitrary attacker-chosen text. A hand-written
 // matcher instead of http.ServeMux because /wishlists/shared/{token} and
 // /wishlists/{id}/items overlap on /wishlists/shared/items, which ServeMux
 // refuses to register.
-func (s *Server) match(segs []string) (methods, params) {
+func (s *Server) match(segs []string) (methods, params, string) {
 	n := len(segs)
 	switch {
 	case n == 1 && segs[0] == "healthz":
-		return methods{"GET": {h: s.healthz}}, nil
+		return methods{"GET": {h: s.healthz}}, nil, "/healthz"
 	case n == 1 && segs[0] == "signup":
-		return methods{"POST": {h: s.signUp}}, nil
+		return methods{"POST": {h: s.signUp}}, nil, "/signup"
 	case n == 1 && segs[0] == "wishlists":
-		return methods{"GET": {h: s.listWishlists, user: true}, "POST": {h: s.createWishlist, user: true}}, nil
+		return methods{"GET": {h: s.listWishlists, user: true}, "POST": {h: s.createWishlist, user: true}}, nil, "/wishlists"
 	case n == 3 && segs[0] == "wishlists" && segs[1] == "shared":
-		return methods{"GET": {h: s.getShared}}, params{"token": segs[2]}
+		return methods{"GET": {h: s.getShared}}, params{"token": segs[2]}, "/wishlists/shared/{token}"
 	case n == 2 && segs[0] == "wishlists":
 		return methods{
 			"GET":    {h: s.getWishlist, user: true},
 			"PATCH":  {h: s.updateWishlist, user: true},
 			"DELETE": {h: s.deleteWishlist, user: true},
-		}, params{"id": segs[1]}
+		}, params{"id": segs[1]}, "/wishlists/{id}"
 	case n == 3 && segs[0] == "wishlists" && segs[2] == "items":
-		return methods{"POST": {h: s.addItem, user: true}}, params{"id": segs[1]}
+		return methods{"POST": {h: s.addItem, user: true}}, params{"id": segs[1]}, "/wishlists/{id}/items"
 	case n == 3 && segs[0] == "wishlists" && segs[2] == "follow":
 		return methods{
 			"GET":    {h: s.followStatus, user: true},
 			"PUT":    {h: s.follow, user: true},
 			"DELETE": {h: s.unfollow, user: true},
-		}, params{"id": segs[1]}
+		}, params{"id": segs[1]}, "/wishlists/{id}/follow"
 	case n == 4 && segs[0] == "wishlists" && segs[2] == "items":
 		return methods{
 			"PATCH":  {h: s.updateItem, user: true},
 			"DELETE": {h: s.deleteItem, user: true},
-		}, params{"id": segs[1], "itemId": segs[3]}
+		}, params{"id": segs[1], "itemId": segs[3]}, "/wishlists/{id}/items/{itemId}"
 	case n == 5 && segs[0] == "wishlists" && segs[2] == "items" && segs[4] == "claim":
 		return methods{
 			"PUT":    {h: s.claim(true)},
 			"DELETE": {h: s.claim(false)},
-		}, params{"id": segs[1], "itemId": segs[3]}
+		}, params{"id": segs[1], "itemId": segs[3]}, "/wishlists/{id}/items/{itemId}/claim"
 	}
-	return nil, nil
+	return nil, nil, ""
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
-	m, p := s.match(segments(r.URL.Path))
+	m, p, pattern := s.match(segments(r.URL.Path))
+	if rec, ok := w.(*statusRecorder); ok {
+		rec.route = pattern
+	}
 	if m == nil {
 		s.problem(w, r, http.StatusNotFound, "The requested path does not exist.")
 		return
@@ -197,6 +203,7 @@ func newUUID() string {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	route  string // the matched route template; empty if nothing matched
 }
 
 func (r *statusRecorder) WriteHeader(code int) { r.status = code; r.ResponseWriter.WriteHeader(code) }
@@ -215,6 +222,8 @@ func (s *Server) withRequest(next http.Handler) http.Handler {
 		r = r.WithContext(ctx)
 		h := w.Header()
 		h.Set("X-Request-Id", id)
+		// Responses carry user-supplied text; never let a browser sniff them as HTML.
+		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", allowedMethods)
 		h.Set("Access-Control-Allow-Headers", allowedHeaders)
@@ -227,7 +236,11 @@ func (s *Server) withRequest(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		s.Log.Info("request", "request_id", id, "method", r.Method, "path", r.URL.Path, "status", rec.status)
+		route := rec.route
+		if route == "" {
+			route = "unmatched"
+		}
+		s.Log.Info("request", "request_id", id, "method", r.Method, "path", route, "status", rec.status)
 	})
 }
 

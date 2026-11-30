@@ -18,6 +18,9 @@ const (
 func writeJSON(w http.ResponseWriter, status int, body json.RawMessage) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	// #nosec G705 -- body is JSON served as application/json, and every response
+	// carries X-Content-Type-Options: nosniff (see withRequest), so it cannot be
+	// interpreted as HTML.
 	_, _ = w.Write(append(body, '\n'))
 }
 
@@ -196,16 +199,16 @@ func (s *Server) addItem(w http.ResponseWriter, r *http.Request, p params, c *st
 		}
 	}
 	if e == nil {
-		in.URL, _, e = stringField(obj, "url", maxURL, true)
+		in.URL, _, e = urlField(obj, "url", maxURL, true)
 	}
 	if e == nil {
 		in.Description, _, e = stringField(obj, "description", maxDescription, true)
 	}
 	if e == nil {
-		in.ImageURL, _, e = stringField(obj, "image_url", maxURL, true)
+		in.ImageURL, _, e = urlField(obj, "image_url", maxURL, true)
 	}
 	if e == nil {
-		in.ImageURLs, _, e = stringList(obj, "image_urls", maxImageURLs, maxURL)
+		in.ImageURLs, _, e = urlList(obj, "image_urls", maxImageURLs, maxURL)
 	}
 	if e != nil {
 		s.reject(w, r, e)
@@ -239,20 +242,21 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, p params, c 
 	for _, f := range []struct {
 		name string
 		max  int
-	}{{"url", maxURL}, {"description", maxDescription}, {"image_url", maxURL}} {
+		read func(map[string]json.RawMessage, string, int, bool) (*string, bool, *bodyError)
+	}{{"url", maxURL, urlField}, {"description", maxDescription, stringField}, {"image_url", maxURL, urlField}} {
 		if e != nil {
 			break
 		}
 		var v *string
 		var present bool
-		if v, present, e = stringField(obj, f.name, f.max, true); present && e == nil {
+		if v, present, e = f.read(obj, f.name, f.max, true); present && e == nil {
 			patch[f.name] = deref(v)
 		}
 	}
 	if e == nil {
 		var list []string
 		var present bool
-		if list, present, e = stringList(obj, "image_urls", maxImageURLs, maxURL); present && e == nil {
+		if list, present, e = urlList(obj, "image_urls", maxImageURLs, maxURL); present && e == nil {
 			patch["image_urls"] = list // nil stores NULL
 		}
 	}

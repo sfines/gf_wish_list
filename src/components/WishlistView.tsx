@@ -57,6 +57,7 @@ import {
 } from "./ui/alert-dialog";
 import { WishlistItemDialog, WishlistItemFormData } from "./WishlistItemDialog";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
+import { safeWebUrl } from "../utils/safeUrl";
 
 interface WishlistItem {
   id: string;
@@ -452,9 +453,9 @@ export function WishlistView({
                     <p className="text-sm text-muted-foreground">
                       {item.description}
                     </p>
-                    {item.url && (
+                    {safeWebUrl(item.url) && (
                       <a
-                        href={item.url}
+                        href={safeWebUrl(item.url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-sm text-blue-500 hover:underline flex items-center gap-1"

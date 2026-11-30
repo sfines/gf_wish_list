@@ -329,7 +329,7 @@ func TestValidation(t *testing.T) {
 
 func TestPatchOnlyPassesWhitelistedFields(t *testing.T) {
 	h := newHarness(fakeSigner{})
-	rec := h.do("PATCH", "/wishlists/"+wid+"/items/"+iid, "user", jsonCT, `{"title":"T","image_url":null,"image_urls":["a"]}`)
+	rec := h.do("PATCH", "/wishlists/"+wid+"/items/"+iid, "user", jsonCT, `{"title":"T","image_url":null,"image_urls":["https://example.com/a.png"]}`)
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -519,5 +519,107 @@ func TestHungDependencyBecomesARetryable503(t *testing.T) {
 	m := problemOf(t, rec)
 	if rec.Code != 503 || rec.Header().Get("Retry-After") != "30" || m["retry_after"] != float64(30) {
 		t.Fatalf("status %d, Retry-After %q, body %v", rec.Code, rec.Header().Get("Retry-After"), m)
+	}
+}
+
+// A share token is a bearer capability: anyone holding it can read the wishlist.
+// It must never reach the logs, which more people can read than the wishlist.
+func TestRequestLogNeverContainsCapabilitiesOrRawPaths(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	const secret = "s3cr3t-share-token-abc123"
+	const junk = "attacker-chosen-path-segment"
+
+	h.do("GET", "/wishlists/shared/"+secret, "", "", "")
+	h.do("GET", "/wishlists/11111111-1111-1111-1111-111111111111/items/22222222-2222-2222-2222-222222222222", "user", "", "")
+	h.do("GET", "/no/such/"+junk, "", "", "")
+	h.do("GET", "/wishlists/not-a-uuid-"+junk, "user", "", "")
+
+	logged := h.log.String()
+	for _, leaked := range []string{secret, junk} {
+		if strings.Contains(logged, leaked) {
+			t.Errorf("the log contains %q:\n%s", leaked, logged)
+		}
+	}
+	for _, want := range []string{`path=/wishlists/shared/{token}`, `path=/wishlists/{id}/items/{itemId}`, `path=unmatched`} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("the log lacks %q:\n%s", want, logged)
+		}
+	}
+}
+
+// Responses carry user-supplied text, so no response may be sniffed as HTML.
+func TestResponsesAreNeverSniffed(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"200 json":    h.do("GET", "/wishlists", "user", "", ""),
+		"401 problem": h.do("GET", "/wishlists", "", "", ""),
+		"404 problem": h.do("GET", "/nope", "", "", ""),
+		"405 problem": h.do("PUT", "/wishlists", "user", "", ""),
+		"preflight":   h.do("OPTIONS", "/wishlists", "", "", ""),
+		"204":         h.do("DELETE", "/wishlists/11111111-1111-1111-1111-111111111111", "user", "", ""),
+	} {
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s (status %d): X-Content-Type-Options = %q, want nosniff", name, rec.Code, got)
+		}
+	}
+}
+
+// Item URLs are rendered as links and images for every visitor of a shared
+// wishlist, so only web URLs may be stored: a `javascript:` link would run in
+// the visitor's session when clicked.
+func TestItemURLsMustBeWebURLs(t *testing.T) {
+	const wl = "11111111-1111-1111-1111-111111111111"
+	const item = "22222222-2222-2222-2222-222222222222"
+
+	bad := []string{
+		"javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "\tjavascript:alert(1)",
+		"data:text/html,<script>alert(1)</script>", "vbscript:x", "file:///etc/passwd", "ftp://example.com/x",
+		"//example.com/x", "/relative/path", "example.com/x", "https:///nohost", "https://", "http://exa mple.com",
+	}
+	good := []string{"https://example.com/p?id=1&x=2#frag", "http://example.com", "HTTPS://Example.com/Ä"}
+
+	for _, field := range []string{"url", "image_url"} {
+		for _, v := range bad {
+			for _, call := range []struct{ method, path string }{
+				{"POST", "/wishlists/" + wl + "/items"},
+				{"PATCH", "/wishlists/" + wl + "/items/" + item},
+			} {
+				h := newHarness(fakeSigner{})
+				body, _ := json.Marshal(map[string]any{field: v})
+				if rec := h.do(call.method, call.path, "user", "application/json", string(body)); rec.Code != 422 {
+					t.Errorf("%s %s %q: status %d, want 422", call.method, field, v, rec.Code)
+				}
+			}
+		}
+		for _, v := range good {
+			h := newHarness(fakeSigner{})
+			body, _ := json.Marshal(map[string]any{field: v})
+			if rec := h.do("POST", "/wishlists/"+wl+"/items", "user", "application/json", string(body)); rec.Code != 201 {
+				t.Errorf("POST %s %q: status %d, want 201 (%s)", field, v, rec.Code, rec.Body.String())
+			}
+		}
+		// Clearing a field is allowed.
+		for _, v := range []any{nil, ""} {
+			h := newHarness(fakeSigner{})
+			body, _ := json.Marshal(map[string]any{field: v})
+			if rec := h.do("PATCH", "/wishlists/"+wl+"/items/"+item, "user", "application/json", string(body)); rec.Code != 200 {
+				t.Errorf("PATCH %s=%v: status %d, want 200 (%s)", field, v, rec.Code, rec.Body.String())
+			}
+		}
+	}
+
+	// image_urls is a list; one bad entry rejects the whole request.
+	for _, call := range []struct{ method, path string }{
+		{"POST", "/wishlists/" + wl + "/items"}, {"PATCH", "/wishlists/" + wl + "/items/" + item},
+	} {
+		h := newHarness(fakeSigner{})
+		body := `{"image_urls":["https://example.com/a.png","javascript:alert(1)"]}`
+		if rec := h.do(call.method, call.path, "user", "application/json", body); rec.Code != 422 {
+			t.Errorf("%s image_urls with a bad entry: status %d, want 422", call.method, rec.Code)
+		}
+	}
+	h := newHarness(fakeSigner{})
+	if rec := h.do("POST", "/wishlists/"+wl+"/items", "user", "application/json", `{"image_urls":["https://example.com/a.png"]}`); rec.Code != 201 {
+		t.Errorf("good image_urls: status %d, want 201", rec.Code)
 	}
 }

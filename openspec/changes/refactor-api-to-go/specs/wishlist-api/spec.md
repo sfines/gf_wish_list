@@ -126,13 +126,43 @@ Mutations of a wishlist or its items SHALL succeed only for the wishlist's owner
 - **WHEN** a user follows a wishlist they already follow
 - **THEN** the API responds with an error and the follow count is unchanged
 
-### Requirement: Error and CORS conventions
-Every failure SHALL return a JSON body `{ "error": string }`, every response SHALL carry the CORS headers the browser needs for `authorization`, `x-client-info`, `apikey` and `content-type`, and `OPTIONS` requests SHALL succeed without authentication.
+### Requirement: Errors use RFC 9457 problem details
+Every error response SHALL have media type `application/problem+json` and a body that is an RFC 9457 problem details object with `type`, `title`, `status` (equal to the HTTP status), `detail` and `instance`. The body SHALL NOT contain raw database, Supabase or stack-trace text.
+
+#### Scenario: Missing token
+- **WHEN** a client calls `GET /wishlists` without credentials
+- **THEN** the API responds 401 with `Content-Type: application/problem+json` and a body whose `status` is 401 and whose `title`, `detail` and `instance` are non-empty strings
+
+#### Scenario: Unknown wishlist
+- **WHEN** a client requests a wishlist id that does not exist
+- **THEN** the API responds 404 as problem details with `status` 404
+
+#### Scenario: Internal failure is not leaked
+- **WHEN** the database raises an unexpected error
+- **THEN** the API responds 500 with a generic `detail` that contains none of the database error text, and the same `instance` value appears in the server log next to the underlying error
+
+#### Scenario: Unknown route
+- **WHEN** a client calls a path or method the API does not define
+- **THEN** the API responds 404 as problem details
+
+### Requirement: Temporary failures carry a retry interval
+When a request fails for a temporary reason, the API SHALL respond 503 (dependency unavailable) or 429 (rate limited) with a `Retry-After` header in whole seconds and a `retry_after` member of the same integer value in the problem details body.
+
+#### Scenario: Database unreachable
+- **WHEN** the database cannot be reached while serving `GET /wishlists`
+- **THEN** the API responds 503 with `Retry-After: 30` and a body containing `"retry_after": 30`, `status` 503 and the type `https://wishlist.goodandfine.com/problems/unavailable`
+
+#### Scenario: Sign-up rate limited upstream
+- **WHEN** Supabase Auth rate-limits a `POST /signup`
+- **THEN** the API responds 429 with a positive `Retry-After` and matching `retry_after`, using Supabase's interval when it provides one
+
+### Requirement: CORS conventions
+Every response SHALL carry the CORS headers the browser needs for `authorization`, `x-client-info`, `apikey` and `content-type`, SHALL expose `Retry-After` through `Access-Control-Expose-Headers`, and `OPTIONS` requests SHALL succeed without authentication.
 
 #### Scenario: Preflight
 - **WHEN** a browser sends `OPTIONS /wishlists` with an `Origin` header
 - **THEN** the API responds 200 with the CORS headers and no auth requirement
 
-#### Scenario: Unknown route
-- **WHEN** a client calls a path or method the API does not define
-- **THEN** the API responds 404 with `{ "error": <message> }`
+#### Scenario: Retry-After readable by the browser
+- **WHEN** a cross-origin request receives a 503
+- **THEN** the response's `Access-Control-Expose-Headers` includes `Retry-After`

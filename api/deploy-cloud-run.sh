@@ -2,13 +2,10 @@
 # Builds the API image and deploys it to Google Cloud Run.
 #
 # Prerequisites (one-off):
-#   gcloud auth login && gcloud services enable run.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com
-#   Create two secrets (values are NEVER stored in this repo):
-#     printf '%s' "$DATABASE_URL"        | gcloud secrets create wishlist-api-database-url --data-file=-
-#     printf '%s' "$SUPABASE_JWT_SECRET" | gcloud secrets create wishlist-api-jwt-secret  --data-file=-
-#   DATABASE_URL is the Supabase *transaction pooler* connection string (port 6543), because
-#   Cloud Run starts many short-lived instances. Grant the Cloud Run runtime service account
-#   roles/secretmanager.secretAccessor on both secrets.
+#   gcloud auth login && gcloud services enable run.googleapis.com cloudbuild.googleapis.com
+#
+# The service holds only the public Supabase URL and anon key, so there are no secrets to
+# create. It never needs the database password, the JWT secret or the secret key.
 #
 # Usage:  api/deploy-cloud-run.sh            (from anywhere)
 # Env:    GCP_PROJECT_ID, GCP_REGION, SERVICE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY (public key)
@@ -23,11 +20,6 @@ SERVICE_NAME="${SERVICE_NAME:-wishlist-api}"
 IMAGE="gcr.io/${PROJECT_ID}/${SERVICE_NAME}"
 SUPABASE_URL="${SUPABASE_URL:-https://mlfypfplrgnxgioxndsv.supabase.co}"
 : "${SUPABASE_ANON_KEY:?Set SUPABASE_ANON_KEY (the public anon key; see src/utils/supabase/info.tsx)}"
-
-for secret in wishlist-api-database-url wishlist-api-jwt-secret; do
-  gcloud secrets describe "$secret" --project "$PROJECT_ID" >/dev/null 2>&1 \
-    || { echo "Missing secret '$secret' in project $PROJECT_ID. See the header of this script." >&2; exit 1; }
-done
 
 echo "Project: ${PROJECT_ID}  Region: ${REGION}  Service: ${SERVICE_NAME}"
 
@@ -47,8 +39,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --concurrency 80 \
   --min-instances 0 \
   --max-instances 10 \
-  --set-env-vars "SUPABASE_URL=${SUPABASE_URL},SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}" \
-  --set-secrets "DATABASE_URL=wishlist-api-database-url:latest,SUPABASE_JWT_SECRET=wishlist-api-jwt-secret:latest"
+  --set-env-vars "SUPABASE_URL=${SUPABASE_URL},SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}"
 
 url="$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
 echo "Deployed: ${url}"

@@ -60,7 +60,7 @@ if command -v go >/dev/null 2>&1; then
   log "downloading Go modules for api/ ($(go version | awk '{print $3}'))"
   (cd api && go mod download)
 else
-  log "note: Go not found; install Go >= 1.25 (https://go.dev/dl) to build or test the API in api/"
+  log "note: Go not found; install Go >= 1.26 (https://go.dev/dl) to build or test the API in api/"
 fi
 
 # --- Playwright (opt-in) ---------------------------------------------------

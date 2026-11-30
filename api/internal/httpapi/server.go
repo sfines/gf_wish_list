@@ -12,20 +12,28 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/sfines/gf_wish_list/api/internal/apierr"
 	"github.com/sfines/gf_wish_list/api/internal/auth"
 	"github.com/sfines/gf_wish_list/api/internal/problem"
 	"github.com/sfines/gf_wish_list/api/internal/store"
 )
 
+// defaultRequestTimeout bounds one request end to end. Supabase calls normally take
+// milliseconds, so a request that has not finished in this long is stuck on a
+// dependency (for example one that stopped answering without closing the
+// connection) and becomes a 503 with a retry interval rather than a hang.
+const defaultRequestTimeout = 10 * time.Second
+
 // TokenVerifier validates a bearer token.
 type TokenVerifier interface {
-	Verify(ctx context.Context, token string) (auth.Claims, error)
+	Verify(ctx context.Context, token string) (auth.Identity, error)
 }
 
 // Signer creates accounts (Supabase Auth).
 type Signer interface {
-	SignUp(ctx context.Context, email, password, name string) ([]byte, error)
+	SignUp(ctx context.Context, email, password, name string) (auth.NewUser, error)
 }
 
 // Server wires the dependencies of the API.
@@ -34,6 +42,8 @@ type Server struct {
 	Verifier TokenVerifier
 	Signer   Signer
 	Log      *slog.Logger
+	// Timeout bounds one request; zero means defaultRequestTimeout.
+	Timeout time.Duration
 }
 
 type params map[string]string
@@ -141,26 +151,33 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // authenticate verifies the bearer token and requires a signed-in user (not
-// the anonymous key, which carries the anon role and no subject).
+// the anonymous key, which carries the anon role and no subject). The verified
+// token is kept on the Caller: the data layer sends it on so the database
+// applies this user's row-level security.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (store.Caller, bool) {
-	fail := func(detail string) (store.Caller, bool) {
+	unauthorized := func(detail string) (store.Caller, bool) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="wishlist"`)
 		s.problem(w, r, http.StatusUnauthorized, detail)
 		return store.Caller{}, false
 	}
 	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
-		return fail("Authentication is required.")
+	token = strings.TrimSpace(token)
+	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return unauthorized("Authentication is required.")
 	}
-	claims, err := s.Verifier.Verify(r.Context(), strings.TrimSpace(token))
+	id, err := s.Verifier.Verify(r.Context(), token)
 	if err != nil {
-		s.Log.Info("token rejected", "request_id", requestID(r.Context()), "error", err)
-		return fail("The access token is invalid or has expired.")
+		if errors.Is(err, apierr.ErrUnauthorized) {
+			s.Log.Info("token rejected", "request_id", requestID(r.Context()), "error", err)
+			return unauthorized("The access token is invalid or has expired.")
+		}
+		s.fail(w, r, err) // verification itself failed: 503, 429 or 500, not "bad token"
+		return store.Caller{}, false
 	}
-	if claims.Sub == "" || claims.Role != "authenticated" {
-		return fail("A signed-in user is required.")
+	if id.Subject == "" || id.Role != "authenticated" {
+		return unauthorized("A signed-in user is required.")
 	}
-	return store.Caller{ID: claims.Sub, Claims: claims.Raw}, true
+	return store.Caller{ID: id.Subject, Token: token}, true
 }
 
 // ---- request context and middleware ------------------------------------------
@@ -189,7 +206,13 @@ func (r *statusRecorder) WriteHeader(code int) { r.status = code; r.ResponseWrit
 func (s *Server) withRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := newUUID()
-		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, id))
+		timeout := s.Timeout
+		if timeout <= 0 {
+			timeout = defaultRequestTimeout
+		}
+		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), ctxKey{}, id), timeout)
+		defer cancel()
+		r = r.WithContext(ctx)
 		h := w.Header()
 		h.Set("X-Request-Id", id)
 		h.Set("Access-Control-Allow-Origin", "*")
@@ -232,27 +255,45 @@ func (s *Server) retryProblem(w http.ResponseWriter, r *http.Request, status int
 		Instance: "urn:uuid:" + requestID(r.Context()), RetryAfter: retryAfter})
 }
 
-// fail maps a store error to a response. Anything unrecognised is logged with
-// the request id (the problem's `instance`) and returned as a generic 500, so
-// internal text never reaches the client.
+// fail maps a failure to a response. Anything unrecognised is logged with the
+// request id (the problem's `instance`) and returned as a generic 500, so
+// internal text never reaches the client. A kind may carry a client-safe
+// sentence (apierr.Detail); otherwise a fixed one is used.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	var invalid *store.InvalidError
-	var unavailable *store.UnavailableError
+	detail := func(fallback string) string {
+		if d := apierr.DetailOf(err); d != "" {
+			return d
+		}
+		return fallback
+	}
+	var unavailable *apierr.UnavailableError
+	var limited *apierr.RateLimitedError
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		s.problem(w, r, http.StatusNotFound, "The requested resource was not found.")
-	case errors.Is(err, store.ErrForbidden):
-		s.problem(w, r, http.StatusForbidden, "You do not have permission to change this resource.")
-	case errors.Is(err, store.ErrConflict):
-		s.problem(w, r, http.StatusConflict, "The request conflicts with the current state of the resource.")
-	case errors.As(err, &invalid):
-		s.problem(w, r, http.StatusUnprocessableEntity, "The request contains a value that is not allowed.")
+	case errors.Is(err, apierr.ErrNotFound):
+		s.problem(w, r, http.StatusNotFound, detail("The requested resource was not found."))
+	case errors.Is(err, apierr.ErrForbidden):
+		s.problem(w, r, http.StatusForbidden, detail("You do not have permission to change this resource."))
+	case errors.Is(err, apierr.ErrConflict):
+		s.problem(w, r, http.StatusConflict, detail("The request conflicts with the current state of the resource."))
+	case errors.Is(err, apierr.ErrInvalid):
+		s.problem(w, r, http.StatusUnprocessableEntity, detail("The request contains a value that is not allowed."))
+	case errors.Is(err, apierr.ErrUnauthorized):
+		w.Header().Set("WWW-Authenticate", `Bearer realm="wishlist"`)
+		s.problem(w, r, http.StatusUnauthorized, detail("The access token is invalid or has expired."))
+	case errors.As(err, &limited):
+		s.Log.Warn("upstream rate limited", "request_id", requestID(r.Context()), "error", limited.Err)
+		s.retryProblem(w, r, http.StatusTooManyRequests, problem.TypeRateLimited,
+			"Too many requests. Please try again later.", limited.RetryAfter)
 	case errors.As(err, &unavailable):
-		s.Log.Warn("data layer unavailable", "request_id", requestID(r.Context()), "error", unavailable.Err)
+		s.Log.Warn("dependency unavailable", "request_id", requestID(r.Context()), "error", unavailable.Err)
 		s.retryProblem(w, r, http.StatusServiceUnavailable, problem.TypeUnavailable,
 			"The service is temporarily unavailable. Please try again shortly.", unavailable.RetryAfter)
 	case errors.Is(err, context.Canceled):
 		// The client went away; there is nobody to answer.
+	case errors.Is(err, context.DeadlineExceeded):
+		s.Log.Warn("request timed out", "request_id", requestID(r.Context()), "error", err)
+		s.retryProblem(w, r, http.StatusServiceUnavailable, problem.TypeUnavailable,
+			"The service is temporarily unavailable. Please try again shortly.", apierr.UnavailableRetrySeconds)
 	default:
 		s.Log.Error("internal error", "request_id", requestID(r.Context()), "error", err)
 		s.problem(w, r, http.StatusInternalServerError, "An unexpected error occurred.")

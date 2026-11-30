@@ -29,11 +29,11 @@ Mutations of a wishlist or its items, other than claiming, SHALL succeed only fo
 - **THEN** the API responds 403 or 404 and the wishlist is unchanged
 
 ### Requirement: Sign up
-`POST /signup` SHALL create a Supabase Auth user from `email`, `password` and `name`, storing `name` as the full name, and respond 201 with the Supabase sign-up result.
+`POST /signup` SHALL create a Supabase Auth user from `email`, `password` and optional `name`, storing `name` as the full name, and respond 201 with only the new user's `id` and `email`. It SHALL NOT return a session or token.
 
 #### Scenario: Successful sign up
 - **WHEN** a client posts a new email, a valid password and a name
-- **THEN** the API responds 201 and the user can then sign in
+- **THEN** the API responds 201 with a body of exactly `id` and `email`, and the user can then sign in
 
 #### Scenario: Email already registered
 - **WHEN** a client signs up with an email that already exists

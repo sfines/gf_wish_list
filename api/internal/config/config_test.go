@@ -8,17 +8,16 @@ import (
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoad(t *testing.T) {
-	c, err := Load(env(map[string]string{
-		"DATABASE_URL": "postgres://x", "SUPABASE_URL": "https://p.supabase.co/", "SUPABASE_ANON_KEY": "k",
-	}))
+	c, err := Load(env(map[string]string{"SUPABASE_URL": "https://p.supabase.co/", "SUPABASE_ANON_KEY": "k"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != "8080" {
-		t.Errorf("Port = %q, want default 8080", c.Port)
+	if c.Port != "8080" || c.SupabaseURL != "https://p.supabase.co" || c.SupabaseAnonKey != "k" {
+		t.Fatalf("config = %+v", c)
 	}
-	if c.SupabaseURL != "https://p.supabase.co" || c.JWKSURL() != "https://p.supabase.co/auth/v1/.well-known/jwks.json" {
-		t.Errorf("URL handling: %q %q", c.SupabaseURL, c.JWKSURL())
+	c, err = Load(env(map[string]string{"PORT": "9000", "SUPABASE_URL": "http://x", "SUPABASE_ANON_KEY": "k"}))
+	if err != nil || c.Port != "9000" {
+		t.Fatalf("PORT not honored: %+v %v", c, err)
 	}
 }
 
@@ -27,12 +26,24 @@ func TestLoad_ReportsEveryMissingVariable(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	for _, want := range []string{"DATABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_URL"} {
+	for _, want := range []string{"SUPABASE_ANON_KEY", "SUPABASE_URL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "SUPABASE_JWT_SECRET") {
-		t.Error("the JWT secret is optional (ES256-only projects)")
+}
+
+// The service must never be configured with anything that bypasses row-level
+// security. These names are not read, so setting them has no effect.
+func TestLoad_IgnoresPrivilegedCredentials(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"SUPABASE_URL": "http://x", "SUPABASE_ANON_KEY": "anon",
+		"SUPABASE_SERVICE_ROLE_KEY": "bypass", "SUPABASE_SECRET_KEY": "bypass", "DATABASE_URL": "postgres://x",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.SupabaseAnonKey; got != "anon" {
+		t.Fatalf("key = %q", got)
 	}
 }

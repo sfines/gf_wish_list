@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sfines/gf_wish_list/api/internal/apierr"
 	"github.com/sfines/gf_wish_list/api/internal/auth"
 	"github.com/sfines/gf_wish_list/api/internal/store"
 )
@@ -23,9 +25,10 @@ const (
 
 // fakeStore returns canned results; err, when set, is returned by every method.
 type fakeStore struct {
-	err   error
-	last  string // name of the last method called
-	patch store.Patch
+	err    error
+	last   string // name of the last method called
+	patch  store.Patch
+	caller store.Caller // the caller of the last method that takes one
 }
 
 func (f *fakeStore) js(name string) (json.RawMessage, error) {
@@ -35,7 +38,8 @@ func (f *fakeStore) js(name string) (json.RawMessage, error) {
 	}
 	return json.RawMessage(`{"id":"` + wid + `","name":"x","items":[]}`), nil
 }
-func (f *fakeStore) ListWishlists(context.Context, store.Caller) (json.RawMessage, error) {
+func (f *fakeStore) ListWishlists(_ context.Context, c store.Caller) (json.RawMessage, error) {
+	f.caller = c
 	return f.js("List")
 }
 func (f *fakeStore) CreateWishlist(context.Context, store.Caller, store.NewWishlist) (json.RawMessage, error) {
@@ -84,25 +88,32 @@ func (f *fakeStore) IsFollowing(context.Context, store.Caller, string) (bool, er
 
 type fakeVerifier struct{}
 
-func (fakeVerifier) Verify(_ context.Context, tok string) (auth.Claims, error) {
+func (fakeVerifier) Verify(_ context.Context, tok string) (auth.Identity, error) {
 	switch tok {
 	case "user":
-		return auth.Claims{Sub: "u-1", Role: "authenticated", Raw: []byte(`{"sub":"u-1","role":"authenticated"}`)}, nil
+		return auth.Identity{Subject: "u-1", Role: "authenticated"}, nil
 	case "anon-key":
-		return auth.Claims{Role: "anon", Raw: []byte(`{"role":"anon"}`)}, nil
+		return auth.Identity{Role: "anon"}, nil
+	case "auth-down":
+		return auth.Identity{}, &apierr.UnavailableError{RetryAfter: 30, Err: errors.New("dial tcp 10.0.0.1:443: refused")}
+	case "auth-limited":
+		return auth.Identity{}, &apierr.RateLimitedError{RetryAfter: 60, Err: errors.New("429 from upstream")}
+	case "auth-broken":
+		return auth.Identity{}, errors.New("unexpected: panic-worthy internals")
 	}
-	return auth.Claims{}, errors.New("bad token with secret details")
+	return auth.Identity{}, apierr.Detail(apierr.ErrUnauthorized, "The access token is invalid or has expired.",
+		errors.New("bad token with secret details"))
 }
 
 type fakeSigner struct {
 	err error
 }
 
-func (f fakeSigner) SignUp(context.Context, string, string, string) ([]byte, error) {
+func (f fakeSigner) SignUp(context.Context, string, string, string) (auth.NewUser, error) {
 	if f.err != nil {
-		return nil, f.err
+		return auth.NewUser{}, f.err
 	}
-	return []byte(`{"user":{"id":"u"}}`), nil
+	return auth.NewUser{ID: "u-new", Email: "a@b.c"}, nil
 }
 
 type harness struct {
@@ -206,6 +217,40 @@ func TestAuthentication(t *testing.T) {
 	}
 }
 
+func TestAuthenticationTroubleIsNotABadToken(t *testing.T) {
+	for token, want := range map[string]int{"auth-down": 503, "auth-limited": 429, "auth-broken": 500} {
+		h := newHarness(fakeSigner{})
+		rec := h.do("GET", "/wishlists", token, "", "")
+		problemOf(t, rec)
+		if rec.Code != want {
+			t.Errorf("%s: status %d, want %d", token, rec.Code, want)
+		}
+		if rec.Header().Get("WWW-Authenticate") != "" {
+			t.Errorf("%s: only a bad token earns a WWW-Authenticate challenge", token)
+		}
+		if strings.Contains(rec.Body.String(), "10.0.0.1") || strings.Contains(rec.Body.String(), "internals") {
+			t.Errorf("%s: internal text leaked: %s", token, rec.Body)
+		}
+		if h.st.last != "" {
+			t.Errorf("%s: store reached", token)
+		}
+	}
+	h := newHarness(fakeSigner{})
+	if rec := h.do("GET", "/wishlists", "auth-down", "", ""); rec.Header().Get("Retry-After") != "30" {
+		t.Errorf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+}
+
+func TestTheVerifiedTokenReachesTheStore(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	if rec := h.do("GET", "/wishlists", "user", "", ""); rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if h.st.caller.ID != "u-1" || h.st.caller.Token != "user" {
+		t.Fatalf("caller = %+v: the database acts as the user only if it gets their token", h.st.caller)
+	}
+}
+
 func TestMethodsAndRoutes(t *testing.T) {
 	h := newHarness(fakeSigner{})
 	rec := h.do("POST", "/wishlists/"+wid+"/follow", "user", jsonCT, "{}")
@@ -293,18 +338,23 @@ func TestPatchOnlyPassesWhitelistedFields(t *testing.T) {
 	}
 }
 
-func TestStoreErrorsMapToProblems(t *testing.T) {
+func TestFailuresMapToProblems(t *testing.T) {
 	tests := []struct {
-		name  string
-		err   error
-		want  int
-		retry string
+		name   string
+		err    error
+		want   int
+		retry  string
+		detail string // exact detail expected, if any
 	}{
-		{"not found", store.ErrNotFound, 404, ""},
-		{"forbidden", store.ErrForbidden, 403, ""},
-		{"conflict", store.ErrConflict, 409, ""},
-		{"invalid", &store.InvalidError{Msg: "title"}, 422, ""},
-		{"unavailable", &store.UnavailableError{RetryAfter: 30, Err: errors.New("dial tcp 10.0.0.1:5432: refused")}, 503, "30"},
+		{"not found", apierr.ErrNotFound, 404, "", ""},
+		{"forbidden", apierr.ErrForbidden, 403, "", ""},
+		{"conflict", apierr.ErrConflict, 409, "", ""},
+		{"invalid", apierr.ErrInvalid, 422, "", ""},
+		{"token refused by the database", apierr.ErrUnauthorized, 401, "", ""},
+		{"a safe sentence is used", apierr.Detail(apierr.ErrConflict, "That name is taken.", errors.New("duplicate key 23505")), 409, "", "That name is taken."},
+		{"unavailable", &apierr.UnavailableError{RetryAfter: 30, Err: errors.New("dial tcp 10.0.0.1:5432: refused")}, 503, "30", ""},
+		{"rate limited", &apierr.RateLimitedError{RetryAfter: 60, Err: errors.New("upstream 429")}, 429, "60", ""},
+		{"deadline", context.DeadlineExceeded, 503, "30", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -318,16 +368,25 @@ func TestStoreErrorsMapToProblems(t *testing.T) {
 			if got := rec.Header().Get("Retry-After"); got != tt.retry {
 				t.Fatalf("Retry-After = %q, want %q", got, tt.retry)
 			}
-			if tt.retry != "" {
-				if m["retry_after"] != float64(30) || !strings.HasSuffix(m["type"].(string), "/problems/unavailable") {
-					t.Fatalf("unavailable body = %v", m)
-				}
+			if tt.retry != "" && m["retry_after"] != mustFloat(tt.retry) {
+				t.Fatalf("body must mirror Retry-After as retry_after: %v", m)
 			}
-			if strings.Contains(rec.Body.String(), "dial tcp") {
-				t.Fatalf("internal text leaked: %s", rec.Body)
+			if tt.detail != "" && m["detail"] != tt.detail {
+				t.Fatalf("detail = %v, want %q", m["detail"], tt.detail)
+			}
+			for _, leak := range []string{"dial tcp", "10.0.0.1", "23505", "upstream 429"} {
+				if strings.Contains(rec.Body.String(), leak) {
+					t.Fatalf("internal text %q leaked: %s", leak, rec.Body)
+				}
 			}
 		})
 	}
+}
+
+func mustFloat(s string) float64 {
+	var f float64
+	_ = json.Unmarshal([]byte(s), &f)
+	return f
 }
 
 func TestInternalErrorIsGenericAndLoggedWithInstance(t *testing.T) {
@@ -390,23 +449,25 @@ func TestCORS(t *testing.T) {
 }
 
 func TestSignUp(t *testing.T) {
+	const body = `{"email":"a@b.c","password":"pw","name":"Ada"}`
 	tests := []struct {
-		name  string
-		err   error
-		body  string
-		want  int
-		retry string
+		name   string
+		err    error
+		body   string
+		want   int
+		retry  string
+		detail string
 	}{
-		{"success", nil, `{"email":"a@b.c","password":"pw","name":"Ada"}`, 201, ""},
-		{"duplicate", &UpstreamError{Status: 422, Code: "user_already_exists"}, `{"email":"a@b.c","password":"pw"}`, 409, ""},
-		{"weak password", &UpstreamError{Status: 422, Code: "weak_password"}, `{"email":"a@b.c","password":"pw"}`, 422, ""},
-		{"bad email", &UpstreamError{Status: 400, Code: "validation_failed"}, `{"email":"a@b.c","password":"pw"}`, 422, ""},
-		{"rate limited with interval", &UpstreamError{Status: 429, RetryAfter: 17}, `{"email":"a@b.c","password":"pw"}`, 429, "17"},
-		{"rate limited without interval", &UpstreamError{Status: 429}, `{"email":"a@b.c","password":"pw"}`, 429, "60"},
-		{"upstream down", &UpstreamError{Status: 502}, `{"email":"a@b.c","password":"pw"}`, 503, "30"},
-		{"unreachable", &store.UnavailableError{RetryAfter: 30, Err: errors.New("dial")}, `{"email":"a@b.c","password":"pw"}`, 503, "30"},
-		{"missing email", nil, `{"password":"pw"}`, 422, ""},
-		{"missing password", nil, `{"email":"a@b.c"}`, 422, ""},
+		{"success", nil, body, 201, "", ""},
+		{"duplicate", apierr.Detail(apierr.ErrConflict, "An account with this email address already exists.", errors.New("user_already_exists")), body, 409, "", "An account with this email address already exists."},
+		{"weak password", apierr.Detail(apierr.ErrInvalid, "The password does not meet the requirements.", errors.New("weak_password")), body, 422, "", "The password does not meet the requirements."},
+		{"signups disabled", apierr.Detail(apierr.ErrForbidden, "Sign-ups are currently disabled.", nil), body, 403, "", "Sign-ups are currently disabled."},
+		{"rate limited", &apierr.RateLimitedError{RetryAfter: 60, Err: errors.New("over_request_rate_limit")}, body, 429, "60", ""},
+		{"auth down", &apierr.UnavailableError{RetryAfter: 30, Err: errors.New("503")}, body, 503, "30", ""},
+		{"unexpected failure", errors.New("auth: boom"), body, 500, "", ""},
+		{"missing email", nil, `{"password":"pw"}`, 422, "", ""},
+		{"missing password", nil, `{"email":"a@b.c"}`, 422, "", ""},
+		{"unknown field", nil, `{"email":"a@b.c","password":"pw","role":"admin"}`, 422, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -415,15 +476,48 @@ func TestSignUp(t *testing.T) {
 			if rec.Code != tt.want {
 				t.Fatalf("status %d, want %d: %s", rec.Code, tt.want, rec.Body)
 			}
-			if tt.want >= 400 {
-				problemOf(t, rec)
-			}
 			if got := rec.Header().Get("Retry-After"); got != tt.retry {
 				t.Fatalf("Retry-After %q, want %q", got, tt.retry)
 			}
-			if tt.retry != "" && !strings.Contains(rec.Body.String(), `"retry_after":`+tt.retry) {
-				t.Fatalf("body must mirror Retry-After as retry_after %s: %s", tt.retry, rec.Body)
+			if tt.want >= 400 {
+				m := problemOf(t, rec)
+				if tt.detail != "" && m["detail"] != tt.detail {
+					t.Fatalf("detail = %v, want %q", m["detail"], tt.detail)
+				}
+				return
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || got["id"] != "u-new" || got["email"] != "a@b.c" {
+				t.Fatalf("the answer is the new user's id and email and nothing else (no tokens): %s", rec.Body)
 			}
 		})
+	}
+}
+
+// blockingStore never answers until its context ends, like a dependency that
+// accepted the connection and then went silent.
+type blockingStore struct{ fakeStore }
+
+func (blockingStore) ListWishlists(ctx context.Context, _ store.Caller) (json.RawMessage, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestHungDependencyBecomesARetryable503(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	h.srv.Store = &blockingStore{}
+	h.srv.Timeout = 50 * time.Millisecond
+
+	start := time.Now()
+	rec := h.do("GET", "/wishlists", "user", "", "")
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("took %v: the request timeout did not apply", elapsed)
+	}
+	m := problemOf(t, rec)
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "30" || m["retry_after"] != float64(30) {
+		t.Fatalf("status %d, Retry-After %q, body %v", rec.Code, rec.Header().Get("Retry-After"), m)
 	}
 }

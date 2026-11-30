@@ -6,7 +6,7 @@ The backend is a single 400-line Deno/TypeScript Supabase Edge Function (`supaba
 
 ## What Changes
 
-- Add a Go HTTP service under `api/` that implements the wishlist API with **correct HTTP semantics rather than parity with the Deno function**, and update the front-end in step. The Deno function misuses HTTP in many places (see "Corrections to the Deno behavior" below); the maintainer chose correctness over backward compatibility.
+- Add a Go HTTP service under `api/`, built on the official Supabase Go SDK (`github.com/supabase/supabase-go`), that implements the wishlist API with **correct HTTP semantics rather than parity with the Deno function**, and update the front-end in step. The Deno function misuses HTTP in many places (see "Corrections to the Deno behavior" below); the maintainer chose correctness over backward compatibility.
 - Deploy the service to Google Cloud Run as a container (Go is a Cloud Run functions runtime too, but a single multi-route service is simpler than one function with an internal router).
 - Keep Supabase Auth and Postgres (including the existing row-level security policies). Login, session and password reset remain browser-to-Supabase calls via supabase-js.
 - Make the front-end API base URL come from `VITE_API_URL` (no fallback to the Supabase Edge Function URL).
@@ -54,7 +54,7 @@ None. Existing change proposals (`select-item-image`, `add-item-image-validation
 - Changed: `src/utils/api.ts` (base URL, shared request helper, `ApiError`), the `catch` blocks in `WishlistView.tsx`, `WishlistDashboard.tsx`, `App.tsx` and `AuthForm.tsx`, `src/utils/api.test.ts`, `.env.example`, `docker-compose.yml`, `deploy-cloud-run.sh` or a sibling script, `.agents/skills/setup/SKILL.md` (Go toolchain, new commands).
 - Removed (after cutover): the deployed `server` and legacy `make-server-a8f4bfaf` Edge Functions (the latter is still ACTIVE in production), `supabase/functions/server/`, `supabase/functions/_shared/`, `src/supabase/functions/server/`, and the unused `kv_store_a8f4bfaf` table.
 - Unchanged: Supabase Auth flows, database schema and RLS (apart from the follow-ups below), client-side OG image fetching.
-- New secrets in Secret Manager: Supabase JWT secret, database connection string. Nothing secret is committed.
+- No new secrets: the service holds only the Supabase URL and the public anon key. It never has the database password, the JWT secret or the secret key.
 
 ## Decisions (resolved with the maintainer)
 

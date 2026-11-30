@@ -1,16 +1,10 @@
 module github.com/sfines/gf_wish_list/api
 
-go 1.25.0
+go 1.26
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/jackc/pgx/v5 v5.13.0
-)
-
-require (
-	github.com/jackc/pgpassfile v1.0.0 // indirect
-	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
-	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	github.com/supabase/supabase-go v0.1.0-alpha.7
+	github.com/supabase/supabase-go/auth v0.1.0-alpha.6
+	github.com/supabase/supabase-go/core v0.1.0-alpha.5
+	github.com/supabase/supabase-go/postgrest v0.1.0-alpha.4
 )

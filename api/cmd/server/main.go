@@ -15,6 +15,7 @@ import (
 	"github.com/sfines/gf_wish_list/api/internal/config"
 	"github.com/sfines/gf_wish_list/api/internal/httpapi"
 	"github.com/sfines/gf_wish_list/api/internal/store"
+	"github.com/sfines/gf_wish_list/api/internal/supa"
 )
 
 func main() {
@@ -30,21 +31,21 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
-	pg, err := store.NewPgStore(ctx, cfg.DatabaseURL)
+	// One Supabase client, holding only the public key, serves everything: it
+	// verifies tokens and registers users (Auth) and queries the database
+	// (PostgREST) as whichever user a request carries.
+	client, err := supa.New(cfg.SupabaseURL, cfg.SupabaseAnonKey)
 	if err != nil {
 		return err
 	}
-	defer pg.Close()
-
 	api := &httpapi.Server{
-		Store:    pg,
-		Verifier: auth.NewVerifier(cfg.SupabaseJWTSecret, cfg.JWKSURL()),
-		Signer:   &httpapi.SupabaseAuth{BaseURL: cfg.SupabaseURL, AnonKey: cfg.SupabaseAnonKey},
+		Store:    store.NewPostgrest(client.Database()),
+		Verifier: auth.New(client.Auth()),
+		Signer:   auth.New(client.Auth()),
 		Log:      log,
 	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           api.Handler(),
@@ -54,6 +55,8 @@ func run(log *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("listening", "addr", srv.Addr)

@@ -49,14 +49,16 @@
 <tr><td>3</td><td>Cloud Run project and region</td><td>Project <code>gen-lang-client-0031720583</code>, Go service in <code>us-west2</code> (nearest to Supabase in N. California); nginx front-end stays in <code>us-central1</code>.</td><td>Decided and <strong>verified</strong>; round-trip check vs <code>us-west1</code> in task 4.2</td></tr>
 <tr><td>4</td><td>Delivery</td><td>This proposal on its own branch and PR. OpenSpec 2.x layout migration is a separate change.</td><td>Decided</td></tr>
 <tr><td>5</td><td>HTTP correctness over Deno parity (maintainer direction)</td><td>Use the correct verbs, status codes and field names even where the Deno function did not; backward compatibility in errors and routes is not a goal because the front-end changes anyway. See "Corrections to the Deno behavior".</td><td>Decided</td></tr>
+<tr><td>6</td><td>Use the official Supabase Go SDK (maintainer direction)</td><td>The service uses <code>github.com/supabase/supabase-go</code> for token verification, sign-up and all data access (through PostgREST, as the caller). It replaces the direct <code>pgx</code> connection I had built, which is why there are no database secrets any more.</td><td>Decided and <strong>verified</strong>: 26 contract tests pass against the real service, the built container image and local Supabase; one anonymous read-only request against production returned a correct 404 problem. <strong>Not</strong> measured: production latency of the Auth round trip (see risks).</td></tr>
 </table>
-<h3>Live findings (2026-11-29)</h3>
+<h3>Live findings (2026-11-29, token signing re-checked later)</h3>
 <ul>
   <li>The deployed <code>server</code> function is <strong>identical</strong> to <code>supabase/functions/server/index.ts</code>. Its claim route writes <code>purchased</code> and <code>purchased_by</code>.</li>
   <li>The live <code>items</code> table has <code>claimed</code> and <strong>no</strong> <code>purchased</code> / <code>purchased_by</code>; its UPDATE policy is owner-only. <strong>Claiming is broken in production today</strong> for both reasons (inferred from code and schema; no production data was written to test it).</li>
   <li>Live tables, columns, constraints and policies otherwise match <code>supabase/migrations/</code>, except <code>uuid</code> defaults (<code>gen_random_uuid()</code> vs <code>uuid_generate_v4()</code>).</li>
   <li>A second function, legacy <code>make-server-a8f4bfaf</code> (version 8), is still <strong>ACTIVE</strong> in production and is added to the cleanup in task 5.2.</li>
   <li>Cloud Run already runs <code>wishlist-app</code> in <code>us-central1</code> in project <code>gen-lang-client-0031720583</code>; Supabase "Wishlist Application" is in West US (North California).</li>
+  <li>Production signs user tokens with the <strong>legacy shared secret</strong>: its JWKS endpoint returns <code>{"keys":[]}</code>. The SDK can only check such tokens by asking the Auth server, so each protected request costs one extra round trip until the project moves to asymmetric signing keys (a dashboard setting, no code change).</li>
   <li>The public-read policy (<code>share_token IS NOT NULL</code>) exists in production as described; it remains out of scope.</li>
 </ul>
 </section>
@@ -107,7 +109,7 @@
 <tr><td>Changed</td><td><code>src/utils/api.ts</code> (base URL, shared request helper, <code>ApiError</code>), <code>catch</code> blocks in <code>WishlistView.tsx</code>, <code>WishlistDashboard.tsx</code>, <code>App.tsx</code>, <code>AuthForm.tsx</code>, <code>api.test.ts</code>, <code>.env.example</code>, <code>docker-compose.yml</code>, <code>deploy-cloud-run.sh</code> or sibling, <code>.agents/prepare</code> and the setup skill (Go toolchain)</td></tr>
 <tr><td>Removed (after cutover)</td><td><code>supabase/functions/server/</code>, <code>supabase/functions/_shared/</code>, <code>src/supabase/functions/server/</code>, table <code>kv_store_a8f4bfaf</code></td></tr>
 <tr><td>Unchanged</td><td>Supabase Auth flows, schema and RLS (other than the flagged follow-ups), client-side OG image fetching</td></tr>
-<tr><td>Secrets (Secret Manager)</td><td><code>DATABASE_URL</code>, <code>SUPABASE_JWT_SECRET</code>; nothing secret is committed</td></tr>
+<tr><td>Secrets</td><td><strong>None.</strong> The service holds only the Supabase URL and the public anon key; no database password, JWT secret or secret key, so it cannot bypass RLS</td></tr>
 <tr><td>Out of scope (separate changes)</td><td>Public-read RLS policy (<code>share_token IS NOT NULL</code> exposes every wishlist to anyone with the anon key); hardcoded RapidAPI key in <code>src/utils/fetchOgImage.ts</code>; server-side OG fetching</td></tr>
 </table>
 </section>
@@ -134,63 +136,67 @@ flowchart LR
 </pre>
 </figure>
 
-<figure><figcaption>Proposed: the Edge Function is replaced by a Go service on Cloud Run that talks to Postgres directly and keeps RLS.</figcaption>
+<figure><figcaption>Proposed: the Edge Function is replaced by a Go service on Cloud Run that uses the official Supabase Go SDK. It calls only Supabase's public APIs with the user's token, so RLS keeps applying and the service holds no database or signing secrets.</figcaption>
 <pre class="mermaid">
 flowchart LR
   B["Browser (React + supabase-js)"]
   subgraph GCP["Google Cloud"]
-    API["Go API (Cloud Run)"]
-    SM["Secret Manager"]
+    API["Go API (Cloud Run), URL + anon key only"]
   end
   subgraph SB["Supabase"]
     AU["Auth (GoTrue)"]
-    POOL["Pooler"]
+    PR["PostgREST"]
     DB[("Postgres + RLS")]
   end
   B -- "login, session, reset" --> AU
   B -- "REST via VITE_API_URL" --> API
-  API -- "pgx, SET LOCAL ROLE + JWT claims" --> POOL
-  POOL --> DB
-  API -- "signup" --> AU
-  SM -. "DATABASE_URL, JWT secret" .-> API
+  API -- "verify token, sign up (SDK auth)" --> AU
+  API -- "user token (SDK postgrest)" --> PR
+  PR --> DB
 </pre></figure>
 
 <h3>4.2 Sequence diagrams</h3>
-<figure><figcaption>Authenticated request, e.g. <code>GET /wishlists</code>. RLS is applied by setting role and claims inside the transaction.</figcaption>
+<figure><figcaption>Authenticated request, e.g. <code>GET /wishlists</code>. The caller's token is attached to the PostgREST request, so Postgres runs it as that user and RLS filters the rows. Tokens signed with the legacy secret need the Auth call; asymmetric ones are checked locally.</figcaption>
 <pre class="mermaid">
 sequenceDiagram
   actor U as Browser
   participant A as Go API
-  participant D as Postgres
-  U->>A: GET /wishlists (Bearer JWT)
-  A->>A: verify JWT signature and expiry
-  alt invalid or missing
+  participant G as Supabase Auth
+  participant P as PostgREST and Postgres
+  U->>A: GET /wishlists (Bearer token)
+  A->>G: verify token (local JWKS, or GET /auth/v1/user for legacy tokens)
+  alt rejected or missing
     A-->>U: 401 problem+json
+  else Auth unreachable
+    A-->>U: 503 problem+json, Retry-After 30
   else valid
-    A->>D: BEGIN
-    A->>D: SET LOCAL ROLE authenticated
-    A->>D: set_config request.jwt.claims
-    A->>D: SELECT wishlists and items (RLS filters rows)
-    A->>D: SELECT followed wishlists
-    A->>D: COMMIT
-    A-->>U: 200 {wishlists, following}
+    A->>P: GET wishlists with items (token attached, RLS filters)
+    A->>P: GET followed wishlists
+    alt dependency down
+      A-->>U: 503 problem+json, Retry-After 30
+    else ok
+      A-->>U: 200 {wishlists, following}
+    end
   end
 </pre></figure>
 
-<figure><figcaption>Sign-up is proxied to Supabase Auth, as today.</figcaption>
+<figure><figcaption>Sign-up goes through the SDK's Auth client. Only the new user's id and email come back; the browser then signs in with Supabase directly.</figcaption>
 <pre class="mermaid">
 sequenceDiagram
   actor U as Browser
   participant A as Go API
   participant G as Supabase Auth
   U->>A: POST /signup {email, password, name}
-  A->>G: POST /auth/v1/signup (data.full_name = name)
+  A->>G: sign up (user_metadata.full_name = name)
   alt accepted
     G-->>A: user and session
-    A-->>U: 200 sign-up payload
-  else rejected
-    G-->>A: error
-    A-->>U: 4xx problem+json
+    A-->>U: 201 {id, email} (no session)
+  else already registered
+    A-->>U: 409 problem+json
+  else weak password or invalid email
+    A-->>U: 422 problem+json
+  else rate limited or unavailable
+    A-->>U: 429 or 503 problem+json with Retry-After
   end
 </pre></figure>
 
@@ -199,13 +205,13 @@ sequenceDiagram
 sequenceDiagram
   actor V as Visitor
   participant A as Go API
-  participant D as Postgres
-  V->>A: GET /wishlists/shared/{token} (anon key)
-  A->>D: SELECT as role anon, by share_token
+  participant D as PostgREST and Postgres
+  V->>A: GET /wishlists/shared/{token}
+  A->>D: GET by share_token (anon key only)
   D-->>A: wishlist and items
   A-->>V: 200 wishlist
   V->>A: PUT .../items/{id}/claim (no token)
-  A->>D: SELECT claim_item(item_id, true) as role anon
+  A->>D: RPC claim_item(wishlist, item, true) (anon key only)
   D-->>A: updated item (only claimed changes)
   A-->>V: 200 item
 </pre></figure>
@@ -252,63 +258,64 @@ erDiagram
   }
 </pre></figure>
 
-<h3>4.4 Class diagram (planned Go types in <code>api/</code>)</h3>
-<figure><figcaption>Go API. Handlers depend on a <code>Store</code> interface; only <code>PgStore</code> knows about transactions and RLS. <code>Problem</code> is the RFC 9457 error written for every failure.</figcaption>
+<h3>4.4 Class diagram (Go types in <code>api/</code>)</h3>
+<figure><figcaption>Handlers depend on three small interfaces. Only <code>auth.Service</code> and <code>store.Postgrest</code> know about the Supabase SDK, and <code>apierr</code> carries failures between layers without exposing SDK types. <code>Problem</code> is the RFC 9457 error written for every failure.</figcaption>
 <pre class="mermaid">
 classDiagram
   class Config {
-    +string DatabaseURL
     +string SupabaseURL
-    +string AnonKey
-    +string JWTSecret
+    +string SupabaseAnonKey
     +string Port
-    +LoadConfig() Config
+    +Load(env) Config
   }
   class Server {
-    +http.ServeMux mux
-    +Store store
-    +AuthClient auth
-    +ServeHTTP(w, r)
+    +Store Store
+    +TokenVerifier Verifier
+    +Signer Signer
+    +Duration Timeout
+    +Handler() http.Handler
   }
-  class Claims {
-    +string Sub
-    +string Role
-    +time Exp
+  class TokenVerifier {
+    &lt;&lt;interface&gt;&gt;
+    +Verify(ctx, token) Identity
   }
-  class AuthMiddleware {
-    +Verify(token) Claims
-    +Wrap(next) http.Handler
+  class Signer {
+    &lt;&lt;interface&gt;&gt;
+    +SignUp(ctx, email, password, name) NewUser
   }
   class Store {
     &lt;&lt;interface&gt;&gt;
-    +ListWishlists(ctx, user) WishlistLists
-    +CreateWishlist(ctx, user, input) Wishlist
-    +GetWishlist(ctx, id) Wishlist
-    +GetByToken(ctx, token) Wishlist
-    +UpdateItem(ctx, id, patch) Item
-    +SetClaimed(ctx, id, claimed) Item
-    +Follow(ctx, user, wishlistID) error
+    +ListWishlists(ctx, caller) JSON
+    +GetSharedWishlist(ctx, token) JSON
+    +UpdateItem(ctx, caller, wishlistID, itemID, patch) JSON
+    +SetClaimed(ctx, wishlistID, itemID, claimed) JSON
+    +Follow(ctx, caller, wishlistID) error
   }
-  class PgStore {
-    +pgxpool.Pool pool
-    +WithUser(ctx, claims, fn) error
-  }
-  class AuthClient {
-    +SignUp(email, password, name) SignUpResult
-  }
-  class Wishlist {
+  class Caller {
     +string ID
-    +string UserID
-    +string Name
-    +string ShareToken
-    +Item[] Items
+    +string Token
   }
-  class Item {
-    +string ID
-    +string Title
-    +string ImageURL
-    +string[] ImageURLs
-    +bool Claimed
+  class Identity {
+    +string Subject
+    +string Role
+  }
+  class AuthService {
+    +Verify(ctx, token) Identity
+    +SignUp(ctx, email, password, name) NewUser
+  }
+  class Postgrest {
+    +postgrest.Client db
+  }
+  class SupabaseClient {
+    &lt;&lt;SDK, via supa.New&gt;&gt;
+    retries disabled
+  }
+  class AppError {
+    &lt;&lt;apierr&gt;&gt;
+    UnavailableError
+    RateLimitedError
+    ErrNotFound, ErrForbidden, ErrConflict
+    ErrUnauthorized, ErrInvalid
   }
   class Problem {
     +string Type
@@ -320,13 +327,19 @@ classDiagram
     +Write(w)
   }
   Server --> Store
-  Server --> AuthMiddleware
-  Server --> AuthClient
-  AuthMiddleware --> Claims
-  PgStore ..|> Store
-  Store --> Wishlist
-  Wishlist "1" o-- "*" Item
-  Server ..> Problem
+  Server --> TokenVerifier
+  Server --> Signer
+  Server --> Problem
+  AuthService ..|> TokenVerifier
+  AuthService ..|> Signer
+  Postgrest ..|> Store
+  AuthService --> SupabaseClient
+  Postgrest --> SupabaseClient
+  Store --> Caller
+  TokenVerifier --> Identity
+  AuthService ..> AppError
+  Postgrest ..> AppError
+  Server ..> AppError
   Server --> Config
 </pre></figure>
 
@@ -480,11 +493,12 @@ stateDiagram-v2
 <table>
 <tr><th>Decision</th><th>Why</th><th>Alternatives considered</th></tr>
 <tr><td>One Cloud Run <em>service</em></td><td>The routes fit a single service; matches existing Cloud Run use; scales to zero.</td><td>Cloud Run function with an internal router (no benefit)</td></tr>
-<tr><td>Go <code>net/http</code> with 1.22 <code>ServeMux</code> patterns</td><td>Standard library is enough for the route count.</td><td>chi, gin (unneeded)</td></tr>
-<tr><td><code>pgx</code> with per-request <code>SET LOCAL ROLE</code> and JWT claims</td><td>Keeps RLS as the single source of authorization truth.</td><td>PostgREST over HTTP (extra hop); privileged role with checks in Go (can drift from RLS)</td></tr>
-<tr><td>Supabase transaction pooler</td><td>Cloud Run creates many short-lived instances; <code>SET LOCAL</code> is safe in transaction mode.</td><td>Direct connections (risk of exhausting Postgres)</td></tr>
-<tr><td>Local HS256 JWT verification</td><td>No per-request network call; anon key is HS256 today.</td><td>Call <code>/auth/v1/user</code> each request (latency); JWKS later</td></tr>
-<tr><td>Sign-up proxied to Supabase Auth</td><td>Preserves behavior without reimplementing auth.</td><td>Native Go auth (out of scope)</td></tr>
+<tr><td>Go <code>net/http</code> with a small hand-written route matcher</td><td><code>ServeMux</code> cannot register <code>/wishlists/shared/{token}</code> beside <code>/wishlists/{id}/items</code>; the matcher also gives 405 with <code>Allow</code> directly.</td><td>chi, gin (unneeded)</td></tr>
+<tr><td>Official Supabase Go SDK; the service holds only the URL and anon key</td><td>Maintainer direction. Queries go through PostgREST with the caller's token, so RLS stays the single source of authorization truth and no database credential, JWT secret or secret key exists in this service. Adapters (<code>auth</code>, <code>store</code>, <code>supa</code>) confine the SDK; <code>apierr</code> translates its errors.</td><td><code>pgx</code> with <code>SET LOCAL ROLE</code> (built and verified first, then replaced: needs database password, JWT secret, pooler); privileged role with checks in Go (can drift from RLS)</td></tr>
+<tr><td>No multi-statement transactions; one statement or database function per operation</td><td>Consequence of using PostgREST. A write matching no row is explained by one extra read (visible means RLS refused: 403; invisible: 404). Integrity rests on constraints and RLS.</td><td>Direct SQL (rejected with the SDK decision)</td></tr>
+<tr><td>Token verification with the SDK (<code>GetClaims</code>), failing closed</td><td>Asymmetric tokens are checked locally against cached JWKS (works while Auth is down); legacy-secret tokens, which production uses today, are checked by the Auth server at one extra round trip per request. Unreachable verification is 503, never accepted.</td><td>Hand-rolled JWT checking with the shared secret (needs the secret in this service)</td></tr>
+<tr><td>SDK automatic retries turned off; 10 s request cap</td><td>The SDK retries GETs on 503 with 1, 2 and 4 s backoff, which stacked on the client's own policy and held a read for 15 s in a test. Failures are reported once; the client decides using <code>Retry-After</code>. A hung dependency becomes a 503 after 10 s.</td><td>Keep SDK retries (hidden, stacking delays)</td></tr>
+<tr><td>Sign-up through the SDK Auth client, returning only <code>id</code> and <code>email</code></td><td>No reimplemented auth, and no session or token passes through our API; the browser signs in with Supabase.</td><td>Native Go auth (out of scope); returning the full Supabase payload</td></tr>
 <tr><td>RFC 9457 problem details, accurate status codes</td><td>Standard error format; makes the existing <code>status === 401</code> branch reachable; <code>instance</code> is a request id that also appears in the server log; raw DB messages stop leaking.</td><td>Keep <code>{ "error" }</code> and 400 for everything</td></tr>
 <tr><td>Retry interval as <code>Retry-After</code> plus body <code>retry_after</code></td><td>RFC 9457 has no retry member; HTTP's header is the standard. The body copy means the UI still works if CORS does not expose the header; CORS exposes it too. Client prefers body, falls back to header (seconds or HTTP-date).</td><td>Header only (silently breaks without the CORS expose line)</td></tr>
 <tr><td>Single client <code>request()</code> helper and <code>ApiError</code></td><td>Replaces 14 copies of fetch, parse and throw; <code>ApiError</code> extends <code>Error</code> so existing <code>catch</code> blocks keep working.</td><td>Handle errors per function or per component</td></tr>
@@ -503,8 +517,9 @@ stateDiagram-v2
 <table>
 <tr><th>Risk</th><th>Mitigation</th></tr>
 <tr><td>Production schema differs slightly from <code>supabase/migrations/</code></td><td>Verified: only <code>uuid</code> defaults and the missing <code>claim_item</code> differ; reconciling migration in task 1.2</td></tr>
-<tr><td>RLS needs correct role and claims in every transaction</td><td>Single <code>WithUser</code> helper; non-owner contract tests</td></tr>
-<tr><td>New operational surface (service, secrets, pooler)</td><td>Reuse Cloud Run tooling; document in the setup skill</td></tr>
+<tr><td>The SDK is alpha (<code>v0.1.0-alpha</code>); its API may change</td><td>Versions pinned; use confined to three adapter packages with in-process fakes, so an upgrade fails a test, not production</td></tr>
+<tr><td>Legacy-secret tokens cost one Auth round trip per request in production</td><td>Not yet measured (task 4.2); moving the Supabase project to asymmetric signing keys makes verification local with no code change</td></tr>
+<tr><td>New operational surface (one Cloud Run service)</td><td>No secrets to manage; reuse Cloud Run tooling; documented in the setup skill and <code>api/README.md</code></td></tr>
 <tr><td>Latency to Supabase</td><td>Deploy to <code>us-west2</code>; measure against <code>us-west1</code></td></tr>
 <tr><td>Retry logic could hammer the service or double-submit</td><td>Only idempotent requests auto-retry, capped at 2 retries and 30 s, plus a global cooldown; fake-timer unit tests</td></tr>
 <tr><td><code>Retry-After</code> unreadable cross-origin</td><td>CORS exposes it and the same value is in the body</td></tr>
@@ -533,8 +548,8 @@ stateDiagram-v2
 </ul></div>
 <div class="card"><h3>2. Go service skeleton</h3><ul>
 <li>&#9745; 2.1 Create <code>api/</code> Go module, <code>cmd/server/main.go</code> with <code>/healthz</code>, config loading from env and graceful shutdown; verify <code>go build ./...</code> and <code>go test ./...</code> pass. Done: <code>go build ./...</code>, <code>go vet ./...</code> and <code>go test ./...</code> pass; <code>/healthz</code> answers 200; the process logs "shutting down" and exits on SIGTERM.</li>
-<li>&#9745; 2.2 Add JWT verification middleware and CORS/error helpers with unit tests for missing, expired, forged and valid tokens. The error helper emits RFC 9457 <code>application/problem+json</code> (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code>), never returns raw internal messages, sets <code>Retry-After</code> plus <code>retry_after</code> on 429/503, and CORS exposes <code>Retry-After</code>; verify with tests that assert each of those. Done: <code>internal/auth</code> (HS256 and ES256-via-JWKS, expired/forged/alg-none/missing-expiry rejected), <code>internal/problem</code>, CORS and request-id middleware, all unit tested.</li>
-<li>&#9745; 2.3 Add the per-request transaction helper (role + <code>request.jwt.claims</code>) and verify with a test that <code>auth.uid()</code> returns the caller's id and that a non-owner update affects zero rows. Done: <code>internal/store</code> integration tests (<code>DATABASE_URL</code>, skipped otherwise) pass against a real database: <code>auth.uid()</code> equals the caller, identity does not leak across pooled connections, a non-owner update and delete leave the wishlist unchanged (403).</li>
+<li>&#9745; 2.2 Add JWT verification middleware and CORS/error helpers with unit tests. Done: <code>internal/auth</code> verifies through the SDK (<code>GetClaims</code>; unit tested against an in-process Auth fake for valid, expired, forged, anon-key and outage cases, failing closed with 503), <code>internal/problem</code>, CORS and request-id middleware.</li>
+<li>&#9745; 2.3 Query the database as the caller so RLS applies (the SDK's PostgREST client with the caller's token attached). Done: unit tests assert the token and filters on every request, and that share-link reads and claims carry no user token; the contract suite proves against real Postgres that a non-owner update is refused (403).</li>
 </ul></div>
 <div class="card"><h3>3. Routes</h3><ul>
 <li>&#9745; 3.1 Implement wishlist routes (list, create 201, read, read by token, update with field whitelist, delete 204), request validation (400/415/422) and 405 with <code>Allow</code>, and verify the corresponding contract scenarios pass. Done: contract scenarios pass.</li>
@@ -544,7 +559,7 @@ stateDiagram-v2
 </ul></div>
 <div class="card"><h3>4. Deployment and front-end</h3><ul>
 <li>&#9745; 4.1 Add <code>api/Dockerfile</code> (multi-stage, distroless or alpine, listens on <code>$PORT</code>) and verify <code>docker build</code> plus a local run answers <code>/healthz</code>. Done: the image builds (20 MB, distroless, non-root) and answers <code>/healthz</code>; the full contract suite passes against the running container.</li>
-<li>&#9744; 4.2 Add a Cloud Run deploy script (reusing <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code>, project <code>gen-lang-client-0031720583</code>, region <code>us-west2</code>, with a round-trip check against <code>us-west1</code>) using Secret Manager for <code>DATABASE_URL</code> and <code>SUPABASE_JWT_SECRET</code>; verify a deployed revision passes the contract suite. <strong>Status: <code>api/deploy-cloud-run.sh</code> is written and syntax-checked but NOT run; it needs the two Secret Manager secrets and the production <code>DATABASE_URL</code>. Nothing is deployed.</strong></li>
+<li>&#9744; 4.2 Add a Cloud Run deploy script that sets only <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code>; verify a deployed revision passes the contract suite and measure the Auth round trip for legacy-secret tokens. <strong>Status: <code>api/deploy-cloud-run.sh</code> is written and syntax-checked but NOT run; there are no secrets to create. Nothing is deployed.</strong></li>
 <li>&#9745; 4.3 Make <code>API_BASE_URL</code> in <code>src/utils/api.ts</code> come from <code>VITE_API_URL</code> (default <code>http://127.0.0.1:8080</code> on localhost only, no fallback to the legacy Edge Function URL); pass it as a Docker build arg; update <code>.env.example</code>, <code>docker-compose.yml</code> and <code>api.test.ts</code>, and verify <code>pnpm test</code> passes. Done by the front-end work: <code>pnpm test</code> passes (60 tests).</li>
 <li>&#9745; 4.4 Update <code>.agents/prepare</code> and <code>.agents/skills/setup/SKILL.md</code> for the Go toolchain and new commands; verify a fresh checkout runs <code>.agents/prepare</code> cleanly. Done: <code>.agents/prepare</code> downloads the Go modules when Go is present and prints a note when not; the skill covers the Go workflow.</li>
 <li>&#9745; 4.5 Add a shared <code>request()</code> helper and <code>ApiError</code> to <code>src/utils/api.ts</code> and move all API functions onto it and adopt the corrected contract (PUT/DELETE claim, PUT/DELETE follow, 204 handling, <code>image_url</code> fields, delete the unused <code>updateItemImage</code>); write the tests first with fake timers and verify: problem details parsed, non-JSON bodies and 204 tolerated, header and body retry values (seconds and HTTP-date) parsed, GET/PUT/DELETE auto-retried after the interval, interval above 30 s not waited for, POST/PATCH never auto-retried, no request sent before the cooldown ends. Done: 28 new tests (33 to 60 overall), including every client-error-handling scenario with fake timers.</li>

@@ -3,7 +3,8 @@
 # It is also safe to re-run by hand (`.agents/prepare`) to refresh a checkout.
 #
 # What it does:
-#   1. Checks for Node.js >= 20 (matches the Dockerfile's node:20 build image).
+#   1. Checks for a supported Node.js (see "engines" in package.json; the
+#      Dockerfile builds on node:24).
 #   2. Makes sure pnpm is available (via corepack if it is not on PATH).
 #   3. Installs dependencies from pnpm-lock.yaml without modifying it.
 #   4. Creates a git-ignored .env.local for local development if missing.
@@ -20,9 +21,14 @@ log() { printf '[prepare] %s\n' "$*"; }
 die() { printf '[prepare] error: %s\n' "$*" >&2; exit 1; }
 
 # --- Node.js ---------------------------------------------------------------
-command -v node >/dev/null 2>&1 || die "node not found. Install Node.js >= 20 (https://nodejs.org)."
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$node_major" -ge 20 ] || die "Node.js >= 20 required, found $(node -v)."
+command -v node >/dev/null 2>&1 || die "node not found. Install Node.js 24 LTS (https://nodejs.org)."
+# Keep in step with "engines" in package.json (the strictest requirement is jsdom's).
+node -e '
+const [major, minor, patch] = process.versions.node.split(".").map(Number);
+const ok = major >= 26 || (major === 24 && minor >= 15) ||
+  (major === 22 && (minor > 22 || (minor === 22 && patch >= 2)));
+process.exit(ok ? 0 : 1);
+' || die "Node.js 22.22.2+, 24.15+ or 26+ required (24 LTS recommended), found $(node -v)."
 
 # --- pnpm ------------------------------------------------------------------
 # The project mandates pnpm (see pnpm-lock.yaml and .agent/rules/instructions.md).

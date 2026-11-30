@@ -13,7 +13,7 @@ The app is a Vite + React 18 + Tailwind 4 SPA, a Go HTTP API in `api/` (Cloud Ru
 
 It is idempotent and takes a few seconds once the pnpm store is warm. It:
 
-1. Requires Node.js >= 20 (the Dockerfile builds on `node:20`; newer versions work).
+1. Requires Node.js 22.22.2+, 24.15+ or 26+ (the `engines` field in `package.json`; the Dockerfile builds on `node:24`).
 2. Uses `pnpm`, enabling it through corepack if missing. Always use pnpm, never npm or yarn (`pnpm-lock.yaml` is the lockfile).
 3. Runs `pnpm install --frozen-lockfile`. It fails instead of rewriting the lockfile; if `package.json` and the lockfile disagree, fix that deliberately with `pnpm install` and commit both.
 4. Creates a git-ignored `.env.local` with `VITE_APP_URL=http://localhost:5173` if none exists. An existing file is never touched.
@@ -55,7 +55,7 @@ Run `pnpm test`; it should pass (10 files, 60 tests when this was written; React
 
 ## Troubleshooting
 
-- *`node: command not found` or Node too old*: install Node >= 20 (for example via nvm or Homebrew) and re-run.
+- *`node: command not found` or Node too old*: install Node 24 LTS (for example via nvm or Homebrew) and re-run.
 - *`ERR_PNPM_OUTDATED_LOCKFILE`*: `package.json` and `pnpm-lock.yaml` are out of sync; run `pnpm install` and commit the lockfile change.
 - *`go: command not found`*: install Go >= 1.26 (`brew install go`) and re-run `.agents/prepare`.
 - *`contract.sh` says it cannot read values from `supabase status`*: the local stack is not running; run `supabase start`. If it is stuck or half-running, check `docker ps -a --filter name=supabase`; do not delete volumes you do not own.

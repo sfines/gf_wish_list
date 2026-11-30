@@ -1,0 +1,11 @@
+# Refuse packages published in the last 24 hours (minutes). pnpm 11+ applies this
+# by default; stating it here makes pnpm 10 on a developer machine enforce the
+# same rule, so `pnpm update` never picks a release the Docker build would reject.
+minimumReleaseAge: 1440
+
+# pnpm 11+ fails the install while a dependency's build script has no decision.
+# @swc/core's postinstall only checks for its native binary, which arrives as a
+# platform package anyway, so it does not need to run. (pnpm 10 ignores this key
+# and prints its usual "Ignored build scripts" note, which is harmless.)
+allowBuilds:
+  "@swc/core": false

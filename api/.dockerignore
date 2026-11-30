@@ -1,0 +1,6 @@
+.env*
+*.md
+contract
+scripts
+*_test.go
+Dockerfile

@@ -10,3 +10,17 @@ services:
     ports:
       - "8092:8080"
     restart: unless-stopped
+
+  # The Go API. Opt-in: `docker compose --profile api up --build api`.
+  # Needs api/.env.local (see api/.env.example). Inside a container the host's
+  # Supabase is reachable as host.docker.internal, not 127.0.0.1.
+  api:
+    profiles: ["api"]
+    build:
+      context: ./api
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: api/.env.local
+        required: false
+    restart: unless-stopped

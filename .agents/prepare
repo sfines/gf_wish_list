@@ -7,7 +7,8 @@
 #   2. Makes sure pnpm is available (via corepack if it is not on PATH).
 #   3. Installs dependencies from pnpm-lock.yaml without modifying it.
 #   4. Creates a git-ignored .env.local for local development if missing.
-#   5. Optionally installs Playwright's Chromium (SETUP_PLAYWRIGHT=1).
+#   5. Downloads the Go modules for api/ if Go is installed (a note if not).
+#   6. Optionally installs Playwright's Chromium (SETUP_PLAYWRIGHT=1).
 #
 # It never writes secrets: the Supabase project id and anon key are committed in
 # src/utils/supabase/info.tsx, and the only env var the app reads is VITE_APP_URL.
@@ -50,6 +51,16 @@ if [ ! -e .env.local ]; then
   } > .env.local
 else
   log ".env.local already exists; leaving it alone"
+fi
+
+# --- Go API (optional) -----------------------------------------------------
+# The backend in api/ is Go. Front-end-only work does not need it, so a missing
+# toolchain is a note, not a failure.
+if command -v go >/dev/null 2>&1; then
+  log "downloading Go modules for api/ ($(go version | awk '{print $3}'))"
+  (cd api && go mod download)
+else
+  log "note: Go not found; install Go >= 1.25 (https://go.dev/dl) to build or test the API in api/"
 fi
 
 # --- Playwright (opt-in) ---------------------------------------------------

@@ -15,6 +15,10 @@ RUN pnpm install --frozen-lockfile
 # Copy source files
 COPY . .
 
+# API base URL baked into the front-end build (required in production)
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
+
 # Build the application
 RUN pnpm run build
 

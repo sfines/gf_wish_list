@@ -3,6 +3,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # API base URL baked into the front-end build; required unless the
+        # app is only ever served from localhost/127.0.0.1
+        VITE_API_URL: ${VITE_API_URL:-}
     ports:
       - "8092:8080"
     restart: unless-stopped

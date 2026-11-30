@@ -149,13 +149,16 @@ const App = () => {
 
   if (!session) {
     return (
-      <AuthForm
-        onAuthSuccess={() => {
-          supabase.auth.getSession().then(({ data: { session } }) => {
-            setSession(session);
-          });
-        }}
-      />
+      <>
+        <AuthForm
+          onAuthSuccess={() => {
+            supabase.auth.getSession().then(({ data: { session } }) => {
+              setSession(session);
+            });
+          }}
+        />
+        <Toaster />
+      </>
     );
   }
 

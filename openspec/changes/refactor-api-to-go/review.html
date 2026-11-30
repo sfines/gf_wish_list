@@ -34,21 +34,30 @@
 <header>
   <h1>refactor-api-to-go</h1>
   <div class="meta">OpenSpec change &middot; schema <code>spec-driven</code> &middot; generated 2026-11-29 &middot;
-    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: decisions resolved, awaiting approval</span> &middot; <span class="badge">tasks: 0/15</span></div>
+    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: decisions resolved and verified, awaiting approval</span> &middot; <span class="badge">tasks: 1/15</span></div>
   <p><strong>Summary.</strong> Replace the Deno/TypeScript Supabase Edge Function that serves the wishlist API with a Go service on Google Cloud Run. The 14 routes, request bodies and response shapes stay the same, so the front-end only changes its base URL. Supabase Auth and Postgres (including row-level security) stay in place. Source of truth: <code>proposal.md</code>, <code>design.md</code>, <code>tasks.md</code>, <code>specs/wishlist-api/spec.md</code> in this folder.</p>
   <nav><a href="#decisions">Decisions needed</a><a href="#why">Why &amp; what</a><a href="#impact">Impact</a><a href="#diagrams">Diagrams</a><a href="#reqs">Requirements</a><a href="#design">Design decisions</a><a href="#risks">Risks &amp; migration</a><a href="#tasks">Tasks</a></nav>
 </header>
 
 <section id="decisions">
 <h2>1. Decisions needed from you</h2>
-<p>All four open questions are answered (recommendations accepted). Two items need information only you or the live systems have; they are tracked as tasks, not left implicit.</p>
+<p>No open decisions. All four were answered and the two that depended on live systems were verified on 2026-11-29 using the Supabase and gcloud CLIs (see Live findings below).</p>
 <table>
 <tr><th>#</th><th>Question</th><th>Decision</th><th>Status</th></tr>
-<tr><td>1</td><td>Claim behavior (<code>claimed</code> vs <code>purchased</code>; anon claim vs owner-only RLS)</td><td>Spec uses <code>claimed</code>; any share-link visitor may toggle it. If production blocks it, add a narrow claim-only policy or function; never loosen general item updates.</td><td>Decided. <strong>Verification pending:</strong> task 1.1 dumps the live schema (needs Supabase access).</td></tr>
+<tr><td>1</td><td>Claim behavior</td><td>Spec uses <code>claimed</code>; any share-link visitor may toggle it through a new narrow <code>claim_item</code> function that changes only <code>claimed</code>. General item updates stay owner-only.</td><td>Decided and <strong>verified</strong>: claim is broken in production today</td></tr>
 <tr><td>2</td><td>Status codes</td><td>Accurate codes (401, 403, 404, 409) with the same <code>{ "error" }</code> body.</td><td>Decided</td></tr>
-<tr><td>3</td><td>Cloud Run project and region</td><td>Reuse <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code> from <code>deploy-cloud-run.sh</code> (default <code>us-central1</code>); match the Supabase project's region.</td><td>Decided. <strong>Pending:</strong> your Supabase region and GCP project id (task 4.2).</td></tr>
+<tr><td>3</td><td>Cloud Run project and region</td><td>Project <code>gen-lang-client-0031720583</code>, Go service in <code>us-west2</code> (nearest to Supabase in N. California); nginx front-end stays in <code>us-central1</code>.</td><td>Decided and <strong>verified</strong>; round-trip check vs <code>us-west1</code> in task 4.2</td></tr>
 <tr><td>4</td><td>Delivery</td><td>This proposal on its own branch and PR. OpenSpec 2.x layout migration is a separate change.</td><td>Decided</td></tr>
 </table>
+<h3>Live findings (2026-11-29)</h3>
+<ul>
+  <li>The deployed <code>server</code> function is <strong>identical</strong> to <code>supabase/functions/server/index.ts</code>. Its claim route writes <code>purchased</code> and <code>purchased_by</code>.</li>
+  <li>The live <code>items</code> table has <code>claimed</code> and <strong>no</strong> <code>purchased</code> / <code>purchased_by</code>; its UPDATE policy is owner-only. <strong>Claiming is broken in production today</strong> for both reasons (inferred from code and schema; no production data was written to test it).</li>
+  <li>Live tables, columns, constraints and policies otherwise match <code>supabase/migrations/</code>, except <code>uuid</code> defaults (<code>gen_random_uuid()</code> vs <code>uuid_generate_v4()</code>).</li>
+  <li>A second function, legacy <code>make-server-a8f4bfaf</code> (version 8), is still <strong>ACTIVE</strong> in production and is added to the cleanup in task 5.2.</li>
+  <li>Cloud Run already runs <code>wishlist-app</code> in <code>us-central1</code> in project <code>gen-lang-client-0031720583</code>; Supabase "Wishlist Application" is in West US (North California).</li>
+  <li>The public-read policy (<code>share_token IS NOT NULL</code>) exists in production as described; it remains out of scope.</li>
+</ul>
 </section>
 
 <section id="why">
@@ -163,7 +172,7 @@ sequenceDiagram
   end
 </pre></figure>
 
-<figure><figcaption>Anonymous share-link read and claim. The claim UPDATE touches only <code>claimed</code>; production RLS must allow it (decision 1, task 1.1).</figcaption>
+<figure><figcaption>Anonymous share-link read and claim. Claim calls the <code>claim_item</code> function, which updates only <code>claimed</code> (decision 1).</figcaption>
 <pre class="mermaid">
 sequenceDiagram
   actor V as Visitor
@@ -174,13 +183,13 @@ sequenceDiagram
   D-->>A: wishlist and items
   A-->>V: 200 wishlist
   V->>A: PATCH .../items/{id}/claim {claimed: true}
-  A->>D: UPDATE items SET claimed = true
-  D-->>A: row (or 0 rows if RLS blocks)
-  A-->>V: 200 item (or error)
+  A->>D: SELECT claim_item(item_id, true) as role anon
+  D-->>A: updated item (only claimed changes)
+  A-->>V: 200 item
 </pre></figure>
 
 <h3>4.3 Entity-relationship (from <code>supabase/migrations/</code>)</h3>
-<figure><figcaption>Tables the API reads and writes. The live database may differ: <code>claimed</code> vs the function's <code>purchased</code>/<code>purchased_by</code> (task 1.1). <code>kv_store</code> is dropped after cutover.</figcaption>
+<figure><figcaption>Tables the API reads and writes, checked against a live schema dump on 2026-11-29: they match the migrations (only <code>uuid</code> defaults differ). The live <code>items</code> table has <code>claimed</code> and no <code>purchased</code> / <code>purchased_by</code>. <code>claim_item()</code> is added by task 1.2; <code>kv_store</code> is dropped after cutover.</figcaption>
 <pre class="mermaid">
 erDiagram
   AUTH_USERS ||--o{ WISHLISTS : owns
@@ -206,7 +215,7 @@ erDiagram
     text url
     text image_url
     text_array image_urls
-    boolean claimed "live DB may use purchased"
+    boolean claimed "confirmed live"
     timestamptz created_at
   }
   WISHLIST_FOLLOWERS {
@@ -352,8 +361,8 @@ stateDiagram-v2
 <tr><td>Local HS256 JWT verification</td><td>No per-request network call; anon key is HS256 today.</td><td>Call <code>/auth/v1/user</code> each request (latency); JWKS later</td></tr>
 <tr><td>Sign-up proxied to Supabase Auth</td><td>Preserves behavior without reimplementing auth.</td><td>Native Go auth (out of scope)</td></tr>
 <tr><td>Accurate status codes, same <code>{error}</code> body</td><td>Makes the existing <code>status === 401</code> branch reachable.</td><td>400 for everything (see decision 2)</td></tr>
-<tr><td>Claim path changes only <code>claimed</code></td><td>Narrow <code>SECURITY DEFINER</code> function or column-restricted policy if RLS blocks non-owners.</td><td>Loosening <code>items</code> updates (lets anyone edit items)</td></tr>
-<tr><td>Hosting config from <code>deploy-cloud-run.sh</code></td><td>Reuses <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code>; region matched to Supabase.</td><td>New config scheme</td></tr>
+<tr><td>Claim via new <code>claim_item</code> function</td><td><code>SECURITY DEFINER</code> function that updates only <code>items.claimed</code>, executable by <code>anon</code>; production has no <code>purchased</code> columns and owner-only RLS.</td><td>Loosening <code>items</code> updates (lets anyone edit items)</td></tr>
+<tr><td>Go service in <code>us-west2</code></td><td>Nearest Cloud Run region to Supabase (N. California); reuses <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code>.</td><td><code>us-west1</code> (measure in task 4.2); <code>us-central1</code> (farther from the database)</td></tr>
 <tr><td><code>VITE_API_URL</code> with fallback</td><td>Instant rollback and incremental cutover.</td><td>Hard cutover</td></tr>
 <tr><td>Contract suite first (TDD)</td><td>Same suite proves parity on Deno and Go.</td><td>Unit tests only</td></tr>
 </table>
@@ -363,11 +372,11 @@ stateDiagram-v2
 <h2>7. Risks, migration and rollback</h2>
 <table>
 <tr><th>Risk</th><th>Mitigation</th></tr>
-<tr><td>Production schema differs from <code>supabase/migrations/</code> (e.g. <code>purchased</code> vs <code>claimed</code>)</td><td>Dump live schema and policies first; add a reconciling migration</td></tr>
+<tr><td>Production schema differs slightly from <code>supabase/migrations/</code></td><td>Verified: only <code>uuid</code> defaults and the missing <code>claim_item</code> differ; reconciling migration in task 1.2</td></tr>
 <tr><td>RLS needs correct role and claims in every transaction</td><td>Single <code>WithUser</code> helper; non-owner contract tests</td></tr>
 <tr><td>New operational surface (service, secrets, pooler)</td><td>Reuse Cloud Run tooling; document in the setup skill</td></tr>
-<tr><td>Latency if regions differ</td><td>Deploy in the Supabase project's region</td></tr>
-<tr><td>Unauthenticated claim may be blocked by production RLS</td><td>Confirm during schema reconciliation; fix with the narrow claim function, not looser item updates</td></tr>
+<tr><td>Latency to Supabase</td><td>Deploy to <code>us-west2</code>; measure against <code>us-west1</code></td></tr>
+<tr><td>Claim is broken in production today (missing columns, owner-only RLS)</td><td>Fixed by <code>claim_item</code>; the contract suite must not assert the old claim behavior</td></tr>
 </table>
 <h3>Migration plan</h3>
 <ol>
@@ -380,10 +389,10 @@ stateDiagram-v2
 </section>
 
 <section id="tasks">
-<h2>8. Tasks (0 of 15 complete)</h2>
+<h2>8. Tasks (1 of 15 complete)</h2>
 <div class="card"><h3>1. Establish the contract</h3><ul>
-<li>&#9744; 1.1 Dump live schema and RLS; confirm <code>claimed</code> vs <code>purchased</code>; record differences</li>
-<li>&#9744; 1.2 Reconciling migration if needed, including a claim-only policy or function; verify <code>supabase db reset</code> reproduces live schema and a non-owner can change only <code>claimed</code></li>
+<li>&#9745; 1.1 Dump live schema and RLS; confirm <code>claimed</code> vs <code>purchased</code>; record differences (done 2026-11-29, see Live findings)</li>
+<li>&#9744; 1.2 Reconciling migration: <code>claim_item</code> function and <code>uuid</code> default alignment; verify <code>supabase db reset</code> reproduces live schema and a non-owner can change only <code>claimed</code></li>
 <li>&#9744; 1.3 Contract suite for every spec scenario; passes against the Deno function</li>
 <li>&#9744; 1.4 Document running the suite in the setup skill</li></ul></div>
 <div class="card"><h3>2. Go service skeleton</h3><ul>
@@ -395,12 +404,12 @@ stateDiagram-v2
 <li>&#9744; 3.3 Follow routes and sign-up proxy</li><li>&#9744; 3.4 Full contract suite passes with identical JSON shapes</li></ul></div>
 <div class="card"><h3>4. Deployment and front-end</h3><ul>
 <li>&#9744; 4.1 <code>api/Dockerfile</code>; local run answers <code>/healthz</code></li>
-<li>&#9744; 4.2 Cloud Run deploy script reusing <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code> (region matched to Supabase) with Secret Manager; deployed revision passes the suite</li>
+<li>&#9744; 4.2 Cloud Run deploy script reusing <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code> (project <code>gen-lang-client-0031720583</code>, <code>us-west2</code>, round-trip check against <code>us-west1</code>) with Secret Manager; deployed revision passes the suite</li>
 <li>&#9744; 4.3 <code>VITE_API_URL</code> in <code>api.ts</code>, <code>.env.example</code>, compose; <code>pnpm test</code> passes</li>
 <li>&#9744; 4.4 Update <code>.agents/prepare</code> and setup skill for Go</li></ul></div>
 <div class="card"><h3>5. Cutover and cleanup</h3><ul>
 <li>&#9744; 5.1 Point production at Go; verify all flows end to end</li>
-<li>&#9744; 5.2 Delete Deno and legacy code and the <code>kv_store</code> table; <code>pnpm typecheck</code> has no <code>Deno</code> errors</li></ul></div>
+<li>&#9744; 5.2 Delete the deployed <code>server</code> and <code>make-server-a8f4bfaf</code> functions, the Deno and legacy code and the <code>kv_store</code> table; <code>pnpm typecheck</code> has no <code>Deno</code> errors</li></ul></div>
 <p class="meta">Follow-ups: separate changes for the public-read RLS policy and server-side OG fetching (including rotating the exposed RapidAPI key).</p>
 </section>
 

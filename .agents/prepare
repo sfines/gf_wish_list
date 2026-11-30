@@ -36,7 +36,6 @@ log "node $(node -v), pnpm $(pnpm -v)"
 
 # --- Dependencies ----------------------------------------------------------
 # --frozen-lockfile mirrors the Dockerfile and fails rather than rewriting the lockfile.
-# .npmrc points the @jsr scope at https://npm.jsr.io, so network access to it is required.
 log "installing dependencies"
 pnpm install --frozen-lockfile
 

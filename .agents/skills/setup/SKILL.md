@@ -26,7 +26,6 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 - **The API holds no secrets.** It needs only `SUPABASE_URL` and the public `SUPABASE_ANON_KEY` (locally from `supabase status -o env`; see `api/.env.example`). It has no database password, JWT secret or secret key by design, so it cannot bypass row-level security.
 - **Do not `supabase db reset` or `supabase stop --no-backup` a Supabase stack you did not start**: it wipes that stack's local data. To test destructively, use a separate project directory with its own `project_id` and ports.
 - **The `server` Edge Function in `supabase/functions/` is legacy** and being retired (see `openspec/changes/refactor-api-to-go`). New backend work goes in `api/`.
-- **`@jsr` packages** resolve through `.npmrc` (`https://npm.jsr.io`), so install needs network access to it.
 - pnpm may print "Ignored build scripts: @swc/core, esbuild". This is expected and harmless here.
 - **`build/` is git-ignored.** `pnpm build` writes there, and the Dockerfile rebuilds it, so never commit build output.
 
@@ -58,7 +57,6 @@ Run `pnpm test`; it should pass (10 files, 60 tests when this was written; React
 
 - *`node: command not found` or Node too old*: install Node >= 20 (for example via nvm or Homebrew) and re-run.
 - *`ERR_PNPM_OUTDATED_LOCKFILE`*: `package.json` and `pnpm-lock.yaml` are out of sync; run `pnpm install` and commit the lockfile change.
-- *`@jsr/...` 404 or network error*: check access to `npm.jsr.io` and that `.npmrc` is intact.
 - *`go: command not found`*: install Go >= 1.26 (`brew install go`) and re-run `.agents/prepare`.
 - *`contract.sh` says it cannot read values from `supabase status`*: the local stack is not running; run `supabase start`. If it is stuck or half-running, check `docker ps -a --filter name=supabase`; do not delete volumes you do not own.
 - *Front-end requests fail with "VITE_API_URL is not configured"*: you are on a non-local host without the build setting; build with `VITE_API_URL=<api url>` (Docker: `--build-arg VITE_API_URL=...`).

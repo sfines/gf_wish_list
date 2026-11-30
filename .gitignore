@@ -137,3 +137,9 @@ dist
 # Vite logs files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Vite build output (outDir in vite.config.ts); built in the Dockerfile
+build/
+
+# macOS
+.DS_Store

@@ -65,7 +65,7 @@ const App = () => {
     setIsLoadingShared(true);
     try {
       const data = await getSharedWishlist(shareToken);
-      setSharedWishlist(data.wishlist);
+      setSharedWishlist(data);
     } catch (error) {
       console.error('Error loading shared wishlist:', error);
     } finally {
@@ -149,13 +149,16 @@ const App = () => {
 
   if (!session) {
     return (
-      <AuthForm
-        onAuthSuccess={() => {
-          supabase.auth.getSession().then(({ data: { session } }) => {
-            setSession(session);
-          });
-        }}
-      />
+      <>
+        <AuthForm
+          onAuthSuccess={() => {
+            supabase.auth.getSession().then(({ data: { session } }) => {
+              setSession(session);
+            });
+          }}
+        />
+        <Toaster />
+      </>
     );
   }
 

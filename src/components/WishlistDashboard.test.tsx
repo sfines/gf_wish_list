@@ -116,7 +116,11 @@ describe("WishlistDashboard", () => {
       wishlists: [],
       following: [],
     });
-    vi.mocked(api).createWishlist.mockResolvedValue({ wishlist: newWishlist });
+    // The API returns the created wishlist itself (with items: []).
+    vi.mocked(api).createWishlist.mockResolvedValue({
+      ...newWishlist,
+      items: [],
+    });
 
     render(
       <WishlistDashboard

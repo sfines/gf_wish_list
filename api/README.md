@@ -1,0 +1,68 @@
+# Wishlist API
+
+Go HTTP API for the Wishlist app. It replaces the Deno Supabase Edge Function; see
+`openspec/changes/refactor-api-to-go/` for the proposal, the contract
+(`specs/wishlist-api/spec.md`) and the design rationale.
+
+Supabase Auth and Postgres stay as they are. The service uses the official
+[Supabase Go SDK](https://github.com/supabase/supabase-go) and holds only the project URL
+and public anon key. It verifies the caller's token, then queries Supabase's REST API with
+that token attached, so Postgres runs each query as the caller and the row-level security
+policies in `supabase/migrations/` decide who may see and change what. It has no database
+password, JWT secret or secret key, so it cannot bypass those policies.
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `cmd/server` | entry point, graceful shutdown |
+| `internal/httpapi` | routing, validation, status codes, CORS, problem details |
+| `internal/store` | data access through the SDK's PostgREST client, as the caller |
+| `internal/auth` | token verification and sign-up through the SDK's Auth client |
+| `internal/supa` | builds the one SDK client (its own retries are off) |
+| `internal/apierr` | the few error kinds shared by the layers; hides SDK types |
+| `internal/problem` | RFC 9457 `application/problem+json` writer |
+| `internal/config` | environment configuration |
+| `contract/` | black-box HTTP tests of the API contract |
+
+## Run it
+
+```sh
+supabase start                       # from the repo root; applies supabase/migrations
+cd api
+eval "$(supabase status -o env)"
+SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" go run ./cmd/server   # listens on :8080
+```
+
+Configuration is environment only; see `.env.example`. `SUPABASE_URL` and
+`SUPABASE_ANON_KEY` are required, `PORT` defaults to 8080. Nothing else is read.
+
+## Test it
+
+```sh
+go vet ./... && go test ./...      # unit tests (fast, no Docker: in-process fakes of Supabase)
+scripts/contract.sh                # contract suite against a locally built API (needs supabase start)
+```
+
+The contract tests skip themselves when their environment is not set, so `go test ./...`
+is always safe.
+
+## Behavior worth knowing
+
+- Errors are RFC 9457 problem details. 429 and 503 carry `Retry-After` and a matching
+  `retry_after` member; the web client honors it.
+- Claiming an item (`PUT`/`DELETE .../claim`) goes through the `claim_item` database
+  function so visitors can claim without general write access to `items`.
+- The service starts and stays up through Supabase outages: a dependency that is down or
+  silent for 10 seconds becomes a 503 with a retry interval. The SDK's automatic retries
+  are off so a failure is reported once and the client decides.
+- Tokens signed with an asymmetric key are verified locally (cached JWKS). Tokens signed
+  with the legacy shared secret cannot be, so the SDK asks the Auth server on each request.
+  Production currently uses the legacy secret; moving the Supabase project to asymmetric
+  signing keys removes that round trip with no code change.
+- The SDK is v0.1.0-alpha; versions are pinned in `go.mod`.
+
+## Deploy
+
+`deploy-cloud-run.sh` builds the image and deploys to Cloud Run. Read its header first:
+it needs no secrets, only `SUPABASE_ANON_KEY` (the public key) in the environment.

@@ -183,6 +183,7 @@ func TestStatusCodesAndHeaders(t *testing.T) {
 		{"release is 200", "DELETE", "/wishlists/" + wid + "/items/" + iid + "/claim", "", "", 200, ""},
 		{"shared read needs no token", "GET", "/wishlists/shared/anything", "", "", 200, ""},
 		{"list", "GET", "/wishlists", "user", "", 200, ""},
+		{"version needs no token", "GET", "/version", "", "", 200, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -201,6 +202,44 @@ func TestStatusCodesAndHeaders(t *testing.T) {
 				t.Fatalf("Cache-Control = %q", rec.Header().Get("Cache-Control"))
 			}
 		})
+	}
+}
+
+// The version is public: a visitor with no account (and no session) can see which
+// release the API is running. It reports the build the service was stamped with.
+func TestVersionReportsTheBuild(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	h.srv.Build = Build{Version: "1.2.3", Commit: "0123456789abcdef0123456789abcdef01234567"}
+	rec := h.do("GET", "/version", "", "", "")
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("status %d, Content-Type %q: %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("not a JSON object: %s", rec.Body)
+	}
+	if len(got) != 2 || got["version"] != "1.2.3" || got["commit"] != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("body = %v, want exactly version and commit", got)
+	}
+	if h.st.last != "" {
+		t.Fatalf("the version must not touch the database (%s)", h.st.last)
+	}
+	rec = h.do("POST", "/version", "", jsonCT, "{}")
+	problemOf(t, rec)
+	if rec.Code != 405 || rec.Header().Get("Allow") != "GET" {
+		t.Fatalf("status %d Allow %q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+// A binary built without stamping still answers, with placeholders, rather than
+// an empty object a client could mistake for a real release.
+func TestVersionOfAnUnstampedBuild(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	rec := h.do("GET", "/version", "", "", "")
+	var got map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got["version"] != "dev" || got["commit"] != "unknown" {
+		t.Fatalf("body = %v, want dev / unknown", got)
 	}
 }
 

@@ -18,6 +18,13 @@ import (
 	"github.com/sfines/gf_wish_list/api/internal/supa"
 )
 
+// Stamped at build time: -ldflags "-X main.version=... -X main.commit=..." (see
+// the Dockerfile). Without it a build reports "dev" / "unknown".
+var (
+	version = "dev"
+	commit  = "unknown"
+)
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -44,6 +51,7 @@ func run(log *slog.Logger) error {
 		Verifier: auth.New(client.Auth()),
 		Signer:   auth.New(client.Auth()),
 		Log:      log,
+		Build:    httpapi.Build{Version: version, Commit: commit},
 	}
 
 	srv := &http.Server{

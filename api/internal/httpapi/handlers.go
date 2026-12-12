@@ -60,6 +60,20 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request, _ params, _ *st
 	writeJSON(w, http.StatusOK, json.RawMessage(`{"status":"ok"}`))
 }
 
+// version tells anyone which release is running. A binary that was not stamped
+// at build time says so, rather than answering with empty strings.
+func (s *Server) version(w http.ResponseWriter, _ *http.Request, _ params, _ *store.Caller) {
+	b := s.Build
+	if b.Version == "" {
+		b.Version = "dev"
+	}
+	if b.Commit == "" {
+		b.Commit = "unknown"
+	}
+	body, _ := json.Marshal(b) // two strings always encode
+	writeJSON(w, http.StatusOK, body)
+}
+
 // ---- wishlists ------------------------------------------------------------------
 
 func (s *Server) listWishlists(w http.ResponseWriter, r *http.Request, _ params, c *store.Caller) {

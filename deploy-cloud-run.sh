@@ -27,10 +27,13 @@ echo "   Region: ${REGION}"
 echo "   Service: ${SERVICE_NAME}"
 echo "   API URL: ${VITE_API_URL}"
 
+# The commit the version icon reports for this build.
+COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
+
 # Build and push the container image
 echo "📦 Building container image..."
 gcloud builds submit --config cloudbuild.yaml \
-  --substitutions "_IMAGE=${IMAGE_NAME},_VITE_API_URL=${VITE_API_URL}" .
+  --substitutions "_IMAGE=${IMAGE_NAME},_VITE_API_URL=${VITE_API_URL},_COMMIT=${COMMIT}" .
 
 # Deploy to Cloud Run
 echo "🚀 Deploying to Cloud Run..."

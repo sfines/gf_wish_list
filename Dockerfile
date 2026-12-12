@@ -19,6 +19,11 @@ COPY . .
 ARG VITE_API_URL
 ENV VITE_API_URL=$VITE_API_URL
 
+# Commit this image is built from, shown by the version icon. Optional: without
+# it the app reports itself as a development build.
+ARG VITE_APP_COMMIT
+ENV VITE_APP_COMMIT=$VITE_APP_COMMIT
+
 # Build the application
 RUN pnpm run build
 

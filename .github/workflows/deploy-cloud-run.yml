@@ -23,23 +23,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        # package.json has no "packageManager" field, so pin the version here (lockfileVersion 9.0 works with pnpm 9+).
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          # package.json "engines" requires Node 22.22+/24.15+/26; the Dockerfile builds on node:24.
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+    uses: ./.github/workflows/ci.yml
 
   # The front-end bakes the API URL in at build time, so the API goes first.
   deploy-api:

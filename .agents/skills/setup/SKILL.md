@@ -17,7 +17,7 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 2. Uses `pnpm`, enabling it through corepack if missing. Always use pnpm, never npm or yarn (`pnpm-lock.yaml` is the lockfile).
 3. Runs `pnpm install --frozen-lockfile`. It fails instead of rewriting the lockfile; if `package.json` and the lockfile disagree, fix that deliberately with `pnpm install` and commit both.
 4. Creates a git-ignored `.env.local` with `VITE_APP_URL=http://localhost:5173` if none exists. An existing file is never touched.
-5. If Go is installed, downloads the modules for `api/` (`go mod download`); otherwise prints a note. Front-end work does not need Go; API work needs Go >= 1.26.
+5. If Go is installed, downloads the modules for `api/` (`go mod download`); otherwise prints a note. Front-end work does not need Go; API work needs Go >= 1.27.4.
 6. With `SETUP_PLAYWRIGHT=1`, also runs `pnpm exec playwright install chromium firefox`.
 
 ## Things to know
@@ -65,7 +65,7 @@ Run `pnpm test`; it should pass (19 files, 95 tests when this was written; React
 
 - *`node: command not found` or Node too old*: install Node 24 LTS (for example via nvm or Homebrew) and re-run.
 - *`ERR_PNPM_OUTDATED_LOCKFILE`*: `package.json` and `pnpm-lock.yaml` are out of sync; run `pnpm install` and commit the lockfile change.
-- *`go: command not found`*: install Go >= 1.26 (`brew install go`) and re-run `.agents/prepare`.
+- *`go: command not found`*: install Go >= 1.27.4 (`brew install go`) and re-run `.agents/prepare`.
 - *`contract.sh` says it cannot read values from `supabase status`*: the local stack is not running; run `supabase start`. If it is stuck or half-running, check `docker ps -a --filter name=supabase`; do not delete volumes you do not own.
 - *Front-end requests fail with "VITE_API_URL is not configured"*: you are on a non-local host without the build setting; build with `VITE_API_URL=<api url>` (Docker: `--build-arg VITE_API_URL=...`).
 - *Password-reset links go to production*: `.env.local` is missing or `VITE_APP_URL` is unset; restart `pnpm dev` after changing it.

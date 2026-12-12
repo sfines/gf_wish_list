@@ -1,0 +1,59 @@
+name: CI
+
+# Build and test only; nothing here deploys or needs cloud credentials.
+# Also called by deploy-cloud-run.yml so the deploy gate is the same checks.
+on:
+  pull_request:
+  push:
+    branches: [develop]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Front-end test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        # package.json has no "packageManager" field, so pin the version here (lockfileVersion 9.0 works with pnpm 9+).
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          # package.json "engines" requires Node 22.22+/24.15+/26; the Dockerfile builds on node:24.
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  api:
+    name: API vet, test and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      - run: go vet ./...
+      # The black-box contract suite skips itself unless BASE_URL, SUPABASE_URL and
+      # SUPABASE_ANON_KEY are set, so this runs the unit tests only.
+      - run: go test ./...
+      - run: go build -trimpath -o /dev/null ./cmd/server

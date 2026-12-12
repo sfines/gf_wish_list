@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Download dependencies first so they are cached until go.mod / go.sum change.

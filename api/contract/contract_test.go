@@ -614,6 +614,16 @@ func TestMethods_UnsupportedVerbIs405WithAllow(t *testing.T) {
 	}
 }
 
+// Anyone can ask which release the API is running; it needs no account.
+func TestVersion_IsPublicAndNamesTheBuild(t *testing.T) {
+	r := call(t, "GET", "/version", "", nil)
+	wantStatus(t, r, 200)
+	m := r.obj(t)
+	if len(m) != 2 || str(m, "version") == "" || str(m, "commit") == "" {
+		t.Fatalf("want exactly a non-empty version and commit, got %s", r.raw)
+	}
+}
+
 func TestMethods_UnknownRouteIs404(t *testing.T) {
 	assertError(t, call(t, "GET", "/does-not-exist", "", nil), 404)
 }

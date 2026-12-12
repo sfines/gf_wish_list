@@ -48,7 +48,11 @@ jobs:
       - name: Build and push API image
         run: |
           IMAGE="${REGISTRY}/${API_SERVICE}:${GITHUB_SHA}"
-          docker build --tag "${IMAGE}" api
+          # GET /version reports these.
+          docker build \
+            --build-arg "VERSION=$(jq -r .version package.json)" \
+            --build-arg "COMMIT=${GITHUB_SHA}" \
+            --tag "${IMAGE}" api
           docker push "${IMAGE}"
 
       - id: deploy
@@ -94,7 +98,10 @@ jobs:
           VITE_API_URL: ${{ needs.deploy-api.outputs.url }}
         run: |
           IMAGE="${REGISTRY}/${APP_SERVICE}:${GITHUB_SHA}"
-          docker build --build-arg "VITE_API_URL=${VITE_API_URL}" --tag "${IMAGE}" .
+          docker build \
+            --build-arg "VITE_API_URL=${VITE_API_URL}" \
+            --build-arg "VITE_APP_COMMIT=${GITHUB_SHA}" \
+            --tag "${IMAGE}" .
           docker push "${IMAGE}"
 
       - id: deploy

@@ -8,6 +8,8 @@ steps:
       - build
       - --build-arg
       - VITE_API_URL=${_VITE_API_URL}
+      - --build-arg
+      - VITE_APP_COMMIT=${_COMMIT}
       - -t
       - ${_IMAGE}
       - .
@@ -15,4 +17,5 @@ images:
   - ${_IMAGE}
 substitutions:
   _VITE_API_URL: ""
+  _COMMIT: ""
   _IMAGE: ""

@@ -36,12 +36,21 @@ type Signer interface {
 	SignUp(ctx context.Context, email, password, name string) (auth.NewUser, error)
 }
 
+// Build says which release the running binary is. The values are stamped in when
+// the binary is built (see api/Dockerfile) and are public: GET /version serves
+// them to anyone.
+type Build struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+}
+
 // Server wires the dependencies of the API.
 type Server struct {
 	Store    store.Store
 	Verifier TokenVerifier
 	Signer   Signer
 	Log      *slog.Logger
+	Build    Build
 	// Timeout bounds one request; zero means defaultRequestTimeout.
 	Timeout time.Duration
 }
@@ -91,6 +100,8 @@ func (s *Server) match(segs []string) (methods, params, string) {
 	switch {
 	case n == 1 && segs[0] == "healthz":
 		return methods{"GET": {h: s.healthz}}, nil, "/healthz"
+	case n == 1 && segs[0] == "version":
+		return methods{"GET": {h: s.version}}, nil, "/version"
 	case n == 1 && segs[0] == "signup":
 		return methods{"POST": {h: s.signUp}}, nil, "/signup"
 	case n == 1 && segs[0] == "wishlists":

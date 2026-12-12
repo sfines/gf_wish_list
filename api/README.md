@@ -37,6 +37,13 @@ SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" go run ./cmd/server   # li
 Configuration is environment only; see `.env.example`. `SUPABASE_URL` and
 `SUPABASE_ANON_KEY` are required, `PORT` defaults to 8080. Nothing else is read.
 
+`GET /version` (public) reports which release is running as `{ "version", "commit" }`.
+Both are stamped in when the image is built (`docker build --build-arg VERSION=…
+--build-arg COMMIT=…`; the deploy workflow and `deploy-cloud-run.sh` pass the
+`package.json` version and the commit). A binary built without them, such as
+`go run`, reports `dev` / `unknown`. The front-end's version icon shows this next to
+its own build and compares both with the latest commit on `main`.
+
 ## Test it
 
 ```sh

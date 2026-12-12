@@ -296,6 +296,14 @@ export async function getWishlist(accessToken: string, id: string) {
   });
 }
 
+// The release the API is running. Public: it needs no account.
+export async function getApiVersion(): Promise<{
+  version: string;
+  commit: string;
+}> {
+  return request("/version");
+}
+
 export async function getSharedWishlist(shareToken: string) {
   return request(`/wishlists/shared/${shareToken}`, {
     headers: {

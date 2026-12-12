@@ -23,8 +23,15 @@ SUPABASE_URL="${SUPABASE_URL:-https://mlfypfplrgnxgioxndsv.supabase.co}"
 
 echo "Project: ${PROJECT_ID}  Region: ${REGION}  Service: ${SERVICE_NAME}"
 
+# The release this image reports at GET /version: the version in the root
+# package.json (the one number the app and the API share) and the commit.
+VERSION="$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([^"]+)".*/\1/p' ../package.json | head -n 1)"
+COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+echo "Release: ${VERSION:-dev} (${COMMIT:0:7})"
+
 echo "Building container image..."
-gcloud builds submit --project "$PROJECT_ID" --tag "$IMAGE" .
+gcloud builds submit --project "$PROJECT_ID" --config cloudbuild.yaml \
+  --substitutions "_IMAGE=${IMAGE},_VERSION=${VERSION:-dev},_COMMIT=${COMMIT}" .
 
 echo "Deploying to Cloud Run..."
 gcloud run deploy "$SERVICE_NAME" \

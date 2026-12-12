@@ -47,6 +47,7 @@ type Store interface {
 	GetSharedWishlist(ctx context.Context, token string) (json.RawMessage, error)
 	UpdateWishlist(ctx context.Context, c Caller, id string, p Patch) (json.RawMessage, error)
 	DeleteWishlist(ctx context.Context, c Caller, id string) error
+	EnsureShareToken(ctx context.Context, c Caller, id, token string) (json.RawMessage, error)
 
 	AddItem(ctx context.Context, c Caller, wishlistID string, in NewItem) (json.RawMessage, error)
 	UpdateItem(ctx context.Context, c Caller, wishlistID, itemID string, p Patch) (json.RawMessage, error)

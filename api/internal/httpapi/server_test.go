@@ -59,6 +59,9 @@ func (f *fakeStore) DeleteWishlist(context.Context, store.Caller, string) error 
 	_, err := f.js("Delete")
 	return err
 }
+func (f *fakeStore) EnsureShareToken(context.Context, store.Caller, string, string) (json.RawMessage, error) {
+	return f.js("Share")
+}
 func (f *fakeStore) AddItem(context.Context, store.Caller, string, store.NewItem) (json.RawMessage, error) {
 	return f.js("AddItem")
 }
@@ -173,6 +176,7 @@ func TestStatusCodesAndHeaders(t *testing.T) {
 		{"add item is 201 with Location", "POST", "/wishlists/" + wid + "/items", "user", `{}`, 201, "/wishlists/" + wid + "/items/" + wid},
 		{"delete wishlist is 204", "DELETE", "/wishlists/" + wid, "user", "", 204, ""},
 		{"delete item is 204", "DELETE", "/wishlists/" + wid + "/items/" + iid, "user", "", 204, ""},
+		{"share is 200 with the wishlist", "PUT", "/wishlists/" + wid + "/share", "user", "", 200, ""},
 		{"follow is 204", "PUT", "/wishlists/" + wid + "/follow", "user", "", 204, ""},
 		{"unfollow is 204", "DELETE", "/wishlists/" + wid + "/follow", "user", "", 204, ""},
 		{"claim is 200", "PUT", "/wishlists/" + wid + "/items/" + iid + "/claim", "", "", 200, ""},
@@ -238,6 +242,26 @@ func TestAuthenticationTroubleIsNotABadToken(t *testing.T) {
 	h := newHarness(fakeSigner{})
 	if rec := h.do("GET", "/wishlists", "auth-down", "", ""); rec.Header().Get("Retry-After") != "30" {
 		t.Errorf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+}
+
+func TestSharingNeedsASignedInUserAndOnlyAcceptsPut(t *testing.T) {
+	h := newHarness(fakeSigner{})
+	rec := h.do("PUT", "/wishlists/"+wid+"/share", "", "", "")
+	problemOf(t, rec)
+	if rec.Code != 401 || h.st.last != "" {
+		t.Fatalf("status %d, store reached: %q", rec.Code, h.st.last)
+	}
+	rec = h.do("GET", "/wishlists/"+wid+"/share", "user", "", "")
+	problemOf(t, rec)
+	if rec.Code != 405 || rec.Header().Get("Allow") != "PUT" {
+		t.Fatalf("status %d Allow %q", rec.Code, rec.Header().Get("Allow"))
+	}
+	if rec := h.do("PUT", "/wishlists/not-a-uuid/share", "user", "", ""); rec.Code != 404 {
+		t.Fatalf("malformed id: status %d, want 404", rec.Code)
+	}
+	if h.st.last != "" {
+		t.Fatalf("store reached (%s)", h.st.last)
 	}
 }
 

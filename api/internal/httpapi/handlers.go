@@ -157,6 +157,23 @@ func (s *Server) updateWishlist(w http.ResponseWriter, r *http.Request, p params
 	writeJSON(w, http.StatusOK, out)
 }
 
+// shareWishlist makes sure the wishlist has a share token and returns it with its
+// items. It is idempotent: a wishlist that already has a token keeps it, so a
+// link that was handed out earlier keeps working. Wishlists created before share
+// tokens existed have none until their owner asks to share them.
+func (s *Server) shareWishlist(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
+	ids, ok := s.pathID(w, r, p, "id")
+	if !ok {
+		return
+	}
+	out, err := s.Store.EnsureShareToken(r.Context(), *c, ids[0], newUUID())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) deleteWishlist(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
 	ids, ok := s.pathID(w, r, p, "id")
 	if !ok {

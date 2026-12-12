@@ -351,6 +351,96 @@ func TestWriteThatMatchesNothing_Is403OrNotFound(t *testing.T) {
 	}
 }
 
+// ---- sharing -----------------------------------------------------------------------------------
+
+const otherUserID = "22222222-2222-4222-8222-222222222222"
+
+func wishlistOf(owner, token string) string {
+	tok := "null"
+	if token != "" {
+		tok = `"` + token + `"`
+	}
+	return `{"id":"` + wid + `","user_id":"` + owner + `","name":"W","description":null,"share_token":` + tok + `,"created_at":"2026-01-02T00:00:00+00:00","items":[]}`
+}
+
+// A wishlist without a token gets one, in a single conditional write: only a row
+// that still has no token is touched, so two requests at once cannot overwrite
+// each other's token, and a token already handed out is never replaced.
+func TestEnsureShareToken_GivesAWishlistWithoutOneANewToken(t *testing.T) {
+	f, s := newStore(t, func(call) reply { return ok(wishlistOf(userID, "new-token")) })
+	out, err := s.EnsureShareToken(context.Background(), caller, wid, "new-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := f.only(t)
+	wantBearer(t, c, userTok)
+	if c.Method != "PATCH" || c.Query.Get("id") != "eq."+wid || c.Query.Get("share_token") != "is.null" {
+		t.Fatalf("%s %v: the write must only touch this wishlist while it has no token", c.Method, c.Query)
+	}
+	if body := c.json(t); body["share_token"] != "new-token" || len(body) != 1 {
+		t.Fatalf("body = %v, want only the token", body)
+	}
+	if m := decode(t, out); m["share_token"] != "new-token" || m["id"] != wid {
+		t.Fatalf("got %s", out)
+	}
+}
+
+func TestEnsureShareToken_ReturnsTheExistingTokenOfTheOwner(t *testing.T) {
+	f, s := newStore(t, func(c call) reply {
+		if c.Method == "PATCH" {
+			return noRowsForSingular // it already has a token, so nothing matched
+		}
+		return ok(wishlistOf(userID, "old-token"))
+	})
+	out, err := s.EnsureShareToken(context.Background(), caller, wid, "ignored-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := decode(t, out); m["share_token"] != "old-token" {
+		t.Fatalf("a token already handed out must be kept: %s", out)
+	}
+	if f.count() != 2 {
+		t.Fatalf("want the conditional write plus one read, got %d requests", f.count())
+	}
+}
+
+func TestEnsureShareToken_NotForSomeoneElsesWishlist(t *testing.T) {
+	_, s := newStore(t, func(c call) reply {
+		if c.Method == "PATCH" {
+			return noRowsForSingular
+		}
+		return ok(wishlistOf(otherUserID, "their-token")) // visible because it is shared
+	})
+	out, err := s.EnsureShareToken(context.Background(), caller, wid, "x")
+	if !errors.Is(err, apierr.ErrForbidden) {
+		t.Fatalf("got %v, want forbidden", err)
+	}
+	if out != nil {
+		t.Fatalf("must not return the wishlist to someone who does not own it: %s", out)
+	}
+}
+
+func TestEnsureShareToken_AWishlistTheCallerCannotSeeDoesNotExistForThem(t *testing.T) {
+	_, s := newStore(t, func(call) reply { return noRowsForSingular })
+	if _, err := s.EnsureShareToken(context.Background(), caller, wid, "x"); !errors.Is(err, apierr.ErrNotFound) {
+		t.Fatalf("got %v, want not found", err)
+	}
+}
+
+// The owner has a wishlist without a token, yet the write matched nothing: the
+// database refused it. That is a refusal, not "already shared".
+func TestEnsureShareToken_ARefusedWriteIsNotMistakenForAnExistingToken(t *testing.T) {
+	_, s := newStore(t, func(c call) reply {
+		if c.Method == "PATCH" {
+			return noRowsForSingular
+		}
+		return ok(wishlistOf(userID, ""))
+	})
+	if _, err := s.EnsureShareToken(context.Background(), caller, wid, "x"); !errors.Is(err, apierr.ErrForbidden) {
+		t.Fatalf("got %v, want forbidden", err)
+	}
+}
+
 func TestDeleteWishlist(t *testing.T) {
 	f, s := newStore(t, func(call) reply { return ok(`{"id":"` + wid + `"}`) })
 	if err := s.DeleteWishlist(context.Background(), caller, wid); err != nil {

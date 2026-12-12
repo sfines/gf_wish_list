@@ -205,6 +205,42 @@ func (s *Postgrest) UpdateWishlist(ctx context.Context, c Caller, id string, p P
 	return marshal(row)
 }
 
+// EnsureShareToken makes sure the wishlist can be shared and returns it. Wishlists
+// created before share tokens existed have none, so their owners had no link to
+// give out. The token is created here, when the owner asks to share, rather than
+// for every old wishlist at once: a token is what makes a wishlist readable by
+// anyone who holds it, so it should exist only for wishlists someone chose to share.
+//
+// One conditional write does the work: only a row that still has no token is
+// updated, so concurrent requests cannot replace each other's token and a token
+// already handed out is never changed. Row-level security limits the write to the
+// owner. If nothing was written, the wishlist either already has a token (return
+// it) or the caller may not change it.
+func (s *Postgrest) EnsureShareToken(ctx context.Context, c Caller, id, token string) (json.RawMessage, error) {
+	db := s.as(c)
+	row, found, _, err := postgrest.CollectSingleMaybe(ctx, db,
+		postgrest.From[wishlistRow]("wishlists").Select("*").Eq("id", id).IsNull("share_token").
+			Update(map[string]any{"share_token": token}).Returning(withItems))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if found {
+		row.tidy()
+		return marshal(row)
+	}
+
+	current, _, err := postgrest.CollectSingle(ctx, db,
+		postgrest.From[wishlistRow]("wishlists").Select(withItems).Eq("id", id))
+	if err != nil {
+		return nil, mapErr(err) // not visible to the caller: it does not exist for them
+	}
+	if current.UserID != c.ID || current.ShareToken == nil {
+		return nil, apierr.ErrForbidden
+	}
+	current.tidy()
+	return marshal(current)
+}
+
 func (s *Postgrest) DeleteWishlist(ctx context.Context, c Caller, id string) error {
 	db := s.as(c)
 	_, found, _, err := postgrest.CollectSingleMaybe(ctx, db,

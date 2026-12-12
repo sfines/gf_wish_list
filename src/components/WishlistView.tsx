@@ -35,6 +35,7 @@ import {
   addItem,
   deleteItem,
   deleteWishlist,
+  shareWishlist,
   updateItemClaimed,
   updateItem,
   updateWishlist,
@@ -74,7 +75,7 @@ interface Wishlist {
   id: string;
   name: string;
   description: string;
-  share_token: string;
+  share_token: string | null;
   items: WishlistItem[];
   created_at: string;
 }
@@ -109,8 +110,15 @@ export function WishlistView({
   const [isSubmitting, setIsSubmitting] = useState(false); // Still used for Wishlist Edit
   const [isFollowing, setIsFollowing] = useState(false);
 
-  const shareUrl = `${window.location.origin}?share=${wishlist.share_token}`;
-
+  // Wishlists created before share tokens existed have none. The owner's request
+  // to share one creates it; until a token exists there is no link to show.
+  const [issuedToken, setIssuedToken] = useState<string | null>(null);
+  const [isPreparingShare, setIsPreparingShare] = useState(false);
+  const [shareFailed, setShareFailed] = useState(false);
+  const shareToken = wishlist.share_token ?? issuedToken;
+  const shareUrl = shareToken
+    ? `${window.location.origin}?share=${shareToken}`
+    : null;
 
 
   useEffect(() => {
@@ -276,7 +284,33 @@ export function WishlistView({
     }
   };
 
+  const prepareShare = async () => {
+    if (!accessToken) return;
+    setIsPreparingShare(true);
+    setShareFailed(false);
+    try {
+      const shared = await shareWishlist(accessToken, wishlist.id);
+      setIssuedToken(shared.share_token);
+      if (onUpdate) {
+        onUpdate({ ...wishlist, share_token: shared.share_token });
+      }
+    } catch (error) {
+      console.error("Error creating share link:", error);
+      setShareFailed(true);
+    } finally {
+      setIsPreparingShare(false);
+    }
+  };
+
+  const handleShareDialogChange = (open: boolean) => {
+    setIsShareDialogOpen(open);
+    if (open && !shareToken && isOwner && !isPreparingShare) {
+      void prepareShare();
+    }
+  };
+
   const handleCopyShareUrl = () => {
+    if (!shareUrl) return;
     navigator.clipboard.writeText(shareUrl);
     toast.success("Share link copied to clipboard!");
   };
@@ -358,7 +392,7 @@ export function WishlistView({
               />
             </Dialog>
           )}
-          <Dialog open={isShareDialogOpen} onOpenChange={setIsShareDialogOpen}>
+          <Dialog open={isShareDialogOpen} onOpenChange={handleShareDialogChange}>
             <DialogTrigger asChild>
               <Button variant="outline">
                 <Share2 className="mr-2 h-4 w-4" /> Share
@@ -371,12 +405,32 @@ export function WishlistView({
                   Anyone with this link can view this wishlist.
                 </DialogDescription>
               </DialogHeader>
-              <div className="flex items-center space-x-2">
-                <Input value={shareUrl} readOnly />
-                <Button onClick={handleCopyShareUrl}>
-                  <Copy className="mr-2 h-4 w-4" /> Copy
-                </Button>
-              </div>
+              {shareUrl ? (
+                <div className="flex items-center space-x-2">
+                  <Input value={shareUrl} readOnly />
+                  <Button onClick={handleCopyShareUrl}>
+                    <Copy className="mr-2 h-4 w-4" /> Copy
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm text-muted-foreground" role="status">
+                    {shareFailed
+                      ? "We couldn't create a share link."
+                      : isOwner
+                        ? "Preparing link…"
+                        : "This wishlist has no share link."}
+                  </p>
+                  {shareFailed && (
+                    <Button variant="outline" onClick={prepareShare}>
+                      Try again
+                    </Button>
+                  )}
+                  <Button disabled>
+                    <Copy className="mr-2 h-4 w-4" /> Copy
+                  </Button>
+                </div>
+              )}
             </DialogContent>
           </Dialog>
           {isOwner && (

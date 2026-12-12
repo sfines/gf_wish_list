@@ -449,6 +449,18 @@ export async function updateWishlist(
   });
 }
 
+// Makes sure the wishlist has a share token and returns the wishlist with it.
+// Wishlists created before share tokens existed have none; asking again returns
+// the same token, so a link that was already handed out keeps working.
+export async function shareWishlist(accessToken: string, wishlistId: string) {
+  return request(`/wishlists/${wishlistId}/share`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}
+
 export async function followWishlist(accessToken: string, wishlistId: string) {
   return request(`/wishlists/${wishlistId}/follow`, {
     method: "PUT",

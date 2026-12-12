@@ -5,15 +5,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Only one deploy at a time; a newer push supersedes a queued one.
+# Only one deploy at a time; a newer push waits rather than cancelling a deploy mid-flight.
 concurrency:
   group: deploy-cloud-run
   cancel-in-progress: false
 
 env:
-  SERVICE_NAME: wishlist-app
-  # Artifact Registry repository (Docker format) in the same region. Must already exist.
-  AR_REPOSITORY: wishlist
+  APP_SERVICE: wishlist-app # nginx + built front-end
+  API_SERVICE: wishlist-api # Go API in api/
+  RUNTIME_SERVICE_ACCOUNT: wishlist-runtime@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+  # Artifact Registry repository `wishlist` (Docker format) in GCP_REGION. Must already exist.
+  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/wishlist
 
 permissions:
   contents: read
@@ -21,57 +23,87 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    uses: ./.github/workflows/ci.yml
 
-      - uses: pnpm/action-setup@v4
-        # package.json has no "packageManager" field, so pin the version here (lockfileVersion 9.0 works with pnpm 9+).
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-
-  deploy:
+  # The front-end bakes the API URL in at build time, so the API goes first.
+  deploy-api:
     needs: test
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
     steps:
       - uses: actions/checkout@v4
 
-      - id: auth
-        uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Compute image name
-        run: |
-          echo "IMAGE=${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${AR_REPOSITORY}/${SERVICE_NAME}:${GITHUB_SHA}" >> "$GITHUB_ENV"
-
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
 
-      - name: Build and push image
+      - name: Build and push API image
         run: |
-          docker build --tag "${IMAGE}" .
+          IMAGE="${REGISTRY}/${API_SERVICE}:${GITHUB_SHA}"
+          docker build --tag "${IMAGE}" api
           docker push "${IMAGE}"
 
       - id: deploy
         uses: google-github-actions/deploy-cloudrun@v2
         with:
-          service: ${{ env.SERVICE_NAME }}
+          service: ${{ env.API_SERVICE }}
           region: ${{ vars.GCP_REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
-          image: ${{ env.IMAGE }}
+          image: ${{ env.REGISTRY }}/${{ env.API_SERVICE }}:${{ github.sha }}
+          # Public Supabase URL and anon key only; the API holds no secrets (see api/README.md).
+          env_vars: |
+            SUPABASE_URL=${{ vars.SUPABASE_URL }}
+            SUPABASE_ANON_KEY=${{ vars.SUPABASE_ANON_KEY }}
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+            --memory=256Mi
+            --cpu=1
+            --concurrency=80
+            --min-instances=0
+            --max-instances=10
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }}
+
+  deploy-app:
+    needs: deploy-api
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push front-end image
+        env:
+          VITE_API_URL: ${{ needs.deploy-api.outputs.url }}
+        run: |
+          IMAGE="${REGISTRY}/${APP_SERVICE}:${GITHUB_SHA}"
+          docker build --build-arg "VITE_API_URL=${VITE_API_URL}" --tag "${IMAGE}" .
+          docker push "${IMAGE}"
+
+      - id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.APP_SERVICE }}
+          region: ${{ vars.GCP_REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          image: ${{ env.REGISTRY }}/${{ env.APP_SERVICE }}:${{ github.sha }}
           flags: >-
             --allow-unauthenticated
             --port=8080
@@ -79,7 +111,11 @@ jobs:
             --cpu=1
             --min-instances=0
             --max-instances=10
-            --service-account=wishlist-runtime@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }}
 
       - name: Summary
-        run: echo "Deployed ${{ steps.deploy.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          {
+            echo "- App: ${{ steps.deploy.outputs.url }}"
+            echo "- API: ${{ needs.deploy-api.outputs.url }}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -39,6 +39,7 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 | API contract tests (builds and starts the API itself) | `api/scripts/contract.sh` (needs `supabase start`) |
 | Build the API container | `docker build -t wishlist-api api/` |
 | Deploy the API to Cloud Run | `SUPABASE_ANON_KEY=<public key> api/deploy-cloud-run.sh` (no secrets needed; not yet run) |
+| Deploy the web app to Cloud Run | `VITE_API_URL=<https URL of the API> ./deploy-cloud-run.sh` (refuses to run without it: the URL is compiled into the bundle and a build without it cannot reach the API) |
 | Dev server (http://localhost:5173) | `pnpm dev` |
 | Unit tests (vitest + jsdom) | `pnpm test` |
 | Production build to `build/` | `pnpm build` |

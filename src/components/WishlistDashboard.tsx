@@ -27,7 +27,7 @@ interface Wishlist {
   id: string;
   name: string;
   description: string;
-  share_token: string;
+  share_token: string | null;
   items: any[];
   created_at: string;
   user_id: string;

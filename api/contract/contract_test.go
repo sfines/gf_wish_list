@@ -364,6 +364,113 @@ func TestWishlist_Delete(t *testing.T) {
 	assertError(t, call(t, "GET", path, u, nil), 404)
 }
 
+// ---- Sharing -----------------------------------------------------------------------------------
+
+// legacyWishlist inserts a wishlist the way old data exists in production: owned
+// by the user, with NO share token. It writes through Supabase's REST API as the
+// owner, so row-level security applies exactly as it would for the owner.
+func legacyWishlist(t *testing.T, token, userID, name string) string {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"user_id": userID, "name": name, "share_token": nil})
+	r := rawCall(t, "POST", supabaseURL+"/rest/v1/wishlists", map[string]string{
+		"apikey": anonKey, "Authorization": "Bearer " + token,
+		"Content-Type": "application/json", "Prefer": "return=representation",
+	}, b)
+	if r.status != 201 {
+		t.Fatalf("inserting a legacy wishlist failed (status %d): %s", r.status, r.raw)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(r.raw, &rows); err != nil || len(rows) != 1 || str(rows[0], "id") == "" {
+		t.Fatalf("unexpected insert response: %s", r.raw)
+	}
+	if rows[0]["share_token"] != nil {
+		t.Fatalf("the legacy row has a share token: %s", r.raw)
+	}
+	return str(rows[0], "id")
+}
+
+// A wishlist created before share tokens existed has none, so the owner could
+// never share it: the link was built from the missing token (".../?share=null").
+func TestShare_GivesALegacyWishlistATokenThatWorks(t *testing.T) {
+	owner, ownerID := newUser(t)
+	id := legacyWishlist(t, owner, ownerID, "Legacy")
+
+	// Before sharing: private. Nobody can open it, not even by guessing "null".
+	if got := call(t, "GET", "/wishlists/"+id, owner, nil).obj(t); got["share_token"] != nil {
+		t.Fatalf("precondition: expected no token, got %v", got["share_token"])
+	}
+	assertError(t, call(t, "GET", "/wishlists/shared/null", "", nil), 404)
+
+	r := call(t, "PUT", "/wishlists/"+id+"/share", owner, nil)
+	wantStatus(t, r, 200)
+	w := r.obj(t)
+	token := str(w, "share_token")
+	if token == "" || str(w, "id") != id {
+		t.Fatalf("PUT /share must return the wishlist with a token: %s", r.raw)
+	}
+	if _, ok := w["items"].([]any); !ok {
+		t.Fatalf("the wishlist should include its items: %s", r.raw)
+	}
+
+	// The token works for someone with no account.
+	shared := call(t, "GET", "/wishlists/shared/"+token, "", nil)
+	wantStatus(t, shared, 200)
+	if str(shared.obj(t), "id") != id {
+		t.Fatalf("the share link opens a different wishlist: %s", shared.raw)
+	}
+
+	// Asking again returns the same token: a link already handed out keeps working.
+	again := call(t, "PUT", "/wishlists/"+id+"/share", owner, nil)
+	wantStatus(t, again, 200)
+	if got := str(again.obj(t), "share_token"); got != token {
+		t.Fatalf("a second PUT changed the token: %q then %q", token, got)
+	}
+}
+
+func TestShare_KeepsTheTokenOfAWishlistThatAlreadyHasOne(t *testing.T) {
+	owner, _ := newUser(t)
+	w := createWishlist(t, owner, "Has a token")
+	want := str(w, "share_token")
+	if want == "" {
+		t.Fatal("a new wishlist should have a token")
+	}
+	r := call(t, "PUT", "/wishlists/"+str(w, "id")+"/share", owner, nil)
+	wantStatus(t, r, 200)
+	if got := str(r.obj(t), "share_token"); got != want {
+		t.Fatalf("token changed from %q to %q", want, got)
+	}
+}
+
+func TestShare_OnlyTheOwnerCanShare(t *testing.T) {
+	owner, ownerID := newUser(t)
+	other, _ := newUser(t)
+	legacy := legacyWishlist(t, owner, ownerID, "Private legacy")
+	tokened := createWishlist(t, owner, "Has a token")
+
+	// Someone else cannot even see a private wishlist, so it does not exist for them.
+	assertError(t, call(t, "PUT", "/wishlists/"+legacy+"/share", other, nil), 404)
+	// A wishlist they can read (it is shared) is still not theirs to manage.
+	assertError(t, call(t, "PUT", "/wishlists/"+str(tokened, "id")+"/share", other, nil), 403)
+
+	// And the refused attempt did not hand the private wishlist a token.
+	if got := call(t, "GET", "/wishlists/"+legacy, owner, nil).obj(t); got["share_token"] != nil {
+		t.Fatalf("a refused request created a token: %v", got["share_token"])
+	}
+}
+
+func TestShare_RequiresAUserAndAKnownWishlist(t *testing.T) {
+	owner, _ := newUser(t)
+	assertError(t, call(t, "PUT", "/wishlists/00000000-0000-0000-0000-000000000000/share", "", nil), 401)
+	assertError(t, call(t, "PUT", "/wishlists/00000000-0000-0000-0000-000000000000/share", owner, nil), 404)
+	assertError(t, call(t, "PUT", "/wishlists/not-a-uuid/share", owner, nil), 404)
+
+	r := call(t, "POST", "/wishlists/00000000-0000-0000-0000-000000000000/share", owner, nil)
+	assertError(t, r, 405)
+	if allow := strings.ToUpper(r.header.Get("Allow")); !strings.Contains(allow, "PUT") {
+		t.Fatalf("Allow = %q, want PUT", allow)
+	}
+}
+
 // ---- Items ----------------------------------------------------------------------------------
 
 func TestItem_AddDefaultsTitle(t *testing.T) {

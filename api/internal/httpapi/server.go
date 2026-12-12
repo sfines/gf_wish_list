@@ -105,6 +105,8 @@ func (s *Server) match(segs []string) (methods, params, string) {
 		}, params{"id": segs[1]}, "/wishlists/{id}"
 	case n == 3 && segs[0] == "wishlists" && segs[2] == "items":
 		return methods{"POST": {h: s.addItem, user: true}}, params{"id": segs[1]}, "/wishlists/{id}/items"
+	case n == 3 && segs[0] == "wishlists" && segs[2] == "share":
+		return methods{"PUT": {h: s.shareWishlist, user: true}}, params{"id": segs[1]}, "/wishlists/{id}/share"
 	case n == 3 && segs[0] == "wishlists" && segs[2] == "follow":
 		return methods{
 			"GET":    {h: s.followStatus, user: true},

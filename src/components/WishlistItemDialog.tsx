@@ -29,42 +29,28 @@ interface WishlistItemDialogProps {
     onSubmit: (data: WishlistItemFormData) => Promise<void>;
 }
 
-export function WishlistItemDialog({
-    open,
-    onOpenChange,
-    mode,
-    initialData,
-    onSubmit,
-}: WishlistItemDialogProps) {
-    const [url, setUrl] = useState("");
-    const [title, setTitle] = useState("");
-    const [description, setDescription] = useState("");
-    const [previewImages, setPreviewImages] = useState<string[]>([]);
-    const [selectedImage, setSelectedImage] = useState("");
+type ItemFormProps = Pick<
+    WishlistItemDialogProps,
+    "mode" | "initialData" | "onSubmit"
+>;
+
+// The form state lives here, in a component that exists only while the dialog
+// is open. It reads initialData once, when it mounts, so the fields are filled
+// from the very first render (no empty flash, nothing typed early gets
+// overwritten) and a parent re-render can never reset what the user typed.
+// Radix unmounts the dialog content when it closes, so every open starts fresh.
+function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
+    const [initial] = useState(initialData);
+    const [url, setUrl] = useState(initial?.url || "");
+    const [title, setTitle] = useState(initial?.title || "");
+    const [description, setDescription] = useState(initial?.description || "");
+    const [previewImages, setPreviewImages] = useState<string[]>(
+        initial?.image_urls || []
+    );
+    const [selectedImage, setSelectedImage] = useState(initial?.image_url || "");
     const [isFetchingImages, setIsFetchingImages] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [debouncedUrl, setDebouncedUrl] = useState("");
-
-    // Initialize state when initialData changes or dialog opens
-    useEffect(() => {
-        if (open) {
-            if (initialData) {
-                setUrl(initialData.url || "");
-                setTitle(initialData.title || "");
-                setDescription(initialData.description || "");
-                setPreviewImages(initialData.image_urls || []);
-                setSelectedImage(initialData.image_url || "");
-                // Don't auto-fetch if we already have images in edit mode
-            } else {
-                // Reset for Add mode
-                setUrl("");
-                setTitle("");
-                setDescription("");
-                setPreviewImages([]);
-                setSelectedImage("");
-            }
-        }
-    }, [open, initialData]);
 
     // Debounce URL for image fetching
     useEffect(() => {
@@ -89,14 +75,14 @@ export function WishlistItemDialog({
             // Let's allow fetching if URL is different from initial or if it's add mode.
 
             const isAddMode = mode === "add";
-            const hasUrlChanged = initialData ? url !== initialData.url : true;
+            const hasUrlChanged = initial ? url !== initial.url : true;
 
             if (debouncedUrl && (isAddMode || hasUrlChanged)) {
                 // Avoid re-fetching if we already have images for this URL (optimization), 
                 // but for now let's just trigger it if URL matches debounced and isn't empty.
 
                 // Don't fetch if it's the same as what we just initialized with
-                if (initialData && debouncedUrl === initialData.url && previewImages.length > 0) {
+                if (initial && debouncedUrl === initial.url && previewImages.length > 0) {
                     return;
                 }
 
@@ -129,7 +115,7 @@ export function WishlistItemDialog({
         };
 
         fetchImages();
-    }, [debouncedUrl, mode, initialData]); // removed previewImages rely
+    }, [debouncedUrl, mode, initial]); // removed previewImages rely
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -149,12 +135,94 @@ export function WishlistItemDialog({
         }
     };
 
+    const submitText = mode === "add" ? "Add Item" : "Save Changes";
+    const submittingText = mode === "add" ? "Adding..." : "Saving...";
+
+    return (
+        <form onSubmit={handleSubmit}>
+            <div className="grid gap-4 py-4">
+                <div className="grid grid-cols-4 items-center gap-4">
+                    <Label htmlFor="item-url" className="text-right">
+                        URL
+                    </Label>
+                    <Input
+                        id="item-url"
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        className="col-span-3"
+                        placeholder="https://example.com/product"
+                    />
+                </div>
+
+                {/* Carousel */}
+                <div className="grid grid-cols-4 items-start gap-4">
+                    <Label className="text-right pt-2">
+                        Image {previewImages.length > 0 && `(${previewImages.length})`}
+                    </Label>
+                    <div className="col-span-3">
+                        {isFetchingImages ? (
+                            <div className="text-sm text-muted-foreground py-2">
+                                Loading images...
+                            </div>
+                        ) : previewImages.length > 0 ? (
+                            <ImageSelectionCarousel
+                                images={previewImages}
+                                selectedImage={selectedImage}
+                                onSelect={setSelectedImage}
+                            />
+                        ) : url ? (
+                            <div className="text-sm text-muted-foreground py-2">
+                                {mode === 'add' ? "No images found" : "No images available"}
+                            </div>
+                        ) : null}
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-4 items-center gap-4">
+                    <Label htmlFor="item-title" className="text-right">
+                        Title
+                    </Label>
+                    <Input
+                        id="item-title"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        className="col-span-3"
+                        placeholder="A cool product"
+                    />
+                </div>
+                <div className="grid grid-cols-4 items-center gap-4">
+                    <Label htmlFor="item-description" className="text-right">
+                        Description
+                    </Label>
+                    <Textarea
+                        id="item-description"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        className="col-span-3"
+                        placeholder="Any specific details, like size or color"
+                    />
+                </div>
+            </div>
+            <div className="flex justify-end">
+                <Button type="submit" disabled={isSubmitting}>
+                    {isSubmitting ? submittingText : submitText}
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export function WishlistItemDialog({
+    open,
+    onOpenChange,
+    mode,
+    initialData,
+    onSubmit,
+}: WishlistItemDialogProps) {
     const titleText = mode === "add" ? "Add a new item" : "Edit Item";
     const descText = mode === "add"
         ? "Enter the details of the item you want to add to your wishlist."
         : "Make changes to your item here. Click save when you're done.";
-    const submitText = mode === "add" ? "Add Item" : "Save Changes";
-    const submittingText = mode === "add" ? "Adding..." : "Saving...";
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -163,76 +231,11 @@ export function WishlistItemDialog({
                     <DialogTitle>{titleText}</DialogTitle>
                     <DialogDescription>{descText}</DialogDescription>
                 </DialogHeader>
-                <form onSubmit={handleSubmit}>
-                    <div className="grid gap-4 py-4">
-                        <div className="grid grid-cols-4 items-center gap-4">
-                            <Label htmlFor="item-url" className="text-right">
-                                URL
-                            </Label>
-                            <Input
-                                id="item-url"
-                                value={url}
-                                onChange={(e) => setUrl(e.target.value)}
-                                className="col-span-3"
-                                placeholder="https://example.com/product"
-                            />
-                        </div>
-
-                        {/* Carousel */}
-                        <div className="grid grid-cols-4 items-start gap-4">
-                            <Label className="text-right pt-2">
-                                Image {previewImages.length > 0 && `(${previewImages.length})`}
-                            </Label>
-                            <div className="col-span-3">
-                                {isFetchingImages ? (
-                                    <div className="text-sm text-muted-foreground py-2">
-                                        Loading images...
-                                    </div>
-                                ) : previewImages.length > 0 ? (
-                                    <ImageSelectionCarousel
-                                        images={previewImages}
-                                        selectedImage={selectedImage}
-                                        onSelect={setSelectedImage}
-                                    />
-                                ) : url ? (
-                                    <div className="text-sm text-muted-foreground py-2">
-                                        {mode === 'add' ? "No images found" : "No images available"}
-                                    </div>
-                                ) : null}
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-4 items-center gap-4">
-                            <Label htmlFor="item-title" className="text-right">
-                                Title
-                            </Label>
-                            <Input
-                                id="item-title"
-                                value={title}
-                                onChange={(e) => setTitle(e.target.value)}
-                                className="col-span-3"
-                                placeholder="A cool product"
-                            />
-                        </div>
-                        <div className="grid grid-cols-4 items-center gap-4">
-                            <Label htmlFor="item-description" className="text-right">
-                                Description
-                            </Label>
-                            <Textarea
-                                id="item-description"
-                                value={description}
-                                onChange={(e) => setDescription(e.target.value)}
-                                className="col-span-3"
-                                placeholder="Any specific details, like size or color"
-                            />
-                        </div>
-                    </div>
-                    <div className="flex justify-end">
-                        <Button type="submit" disabled={isSubmitting}>
-                            {isSubmitting ? submittingText : submitText}
-                        </Button>
-                    </div>
-                </form>
+                <ItemForm
+                    mode={mode}
+                    initialData={initialData}
+                    onSubmit={onSubmit}
+                />
             </DialogContent>
         </Dialog>
     );

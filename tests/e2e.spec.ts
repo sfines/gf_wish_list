@@ -1,13 +1,51 @@
 import { test, expect, Page } from "@playwright/test";
+import { randomBytes } from "node:crypto";
 
+// Every call must produce a distinct account. Tests run in parallel, and
+// Date.now() plus a small random number collided now and then, so two workers
+// signed up with the same email; Supabase Auth answers the loser with a 500
+// ("Database error saving new user", a unique violation on the email) or a 409.
 const createTestUser = () => {
-  const seq = Date.now() + Math.floor(Math.random() * 1000);
+  const seq = `${Date.now()}-${randomBytes(4).toString("hex")}`;
   return {
     email: `testuser${seq}@test.goodandfine.com`,
     password: "test1234",
     name: `Test User ${seq}`,
   };
 };
+
+// 1x1 transparent PNG. Product images come from a CDN, and real listings come
+// and go (the ones these tests used began answering 404), so serve a stub.
+const STUB_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=",
+  "base64"
+);
+
+// Adding an item makes the app look up product images over the internet:
+// RapidAPI first, then public CORS proxies. Tests must not depend on those
+// third parties. Without this stub, three tests waited on the real services
+// and failed whenever they were slow ("Adding..." outlasted the 15 s
+// assertion), and every run spent RapidAPI quota. Specs that need particular
+// responses register their own routes after this one, and Playwright runs the
+// most recently registered matching route first, so they override it.
+async function stubThirdParties(page: Page) {
+  await page.route("https://m.media-amazon.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: STUB_PNG })
+  );
+  await page.route(/rapidapi\.com/, (route) =>
+    route.fulfill({
+      json: {
+        status: "success",
+        title: "Stubbed product",
+        images: [
+          "https://m.media-amazon.com/images/I/stub-1._AC_.jpg",
+          "https://m.media-amazon.com/images/I/stub-2._AC_.jpg",
+        ],
+      },
+    })
+  );
+  await page.route(/corsproxy\.io|allorigins\.win/, (route) => route.abort());
+}
 
 async function signUp(page: Page) {
   const user = createTestUser();
@@ -52,6 +90,10 @@ async function addItemToWishlist(page: Page, title: string) {
 }
 
 test.describe("Wishlist End-to-End Tests", () => {
+  test.beforeEach(async ({ page }) => {
+    await stubThirdParties(page);
+  });
+
   test("user can sign up, create, and view a wishlist", async ({ page }) => {
     const { wishlistName } = await signUpAndCreateWishlist(page);
 
@@ -136,6 +178,10 @@ test.describe("Wishlist End-to-End Tests", () => {
     await expect(page.getByText(wishlistName)).not.toBeVisible();
   });
 
+  // Button names are matched exactly below: Playwright matches names as
+  // case-insensitive substrings, and "Unfollow this wishlist" contains "follow",
+  // so waiting for a "Follow" button passed while the Unfollow button was still
+  // showing. The test then navigated away and cancelled the unfollow request.
   test("user can share a wishlist and another user can follow it", async ({
     browser,
   }) => {
@@ -161,9 +207,9 @@ test.describe("Wishlist End-to-End Tests", () => {
     ).toBeVisible();
 
     // User B follows the wishlist
-    await pageB.getByRole("button", { name: "Follow" }).click();
+    await pageB.getByRole("button", { name: "Follow this wishlist", exact: true }).click();
     // Expect button to change to "Unfollow"
-    await expect(pageB.getByRole("button", { name: "Unfollow" })).toBeVisible();
+    await expect(pageB.getByRole("button", { name: "Unfollow this wishlist", exact: true })).toBeVisible();
 
     // User B goes to dashboard and sees the followed wishlist
     await pageB.goto("/");
@@ -174,8 +220,8 @@ test.describe("Wishlist End-to-End Tests", () => {
 
     // User B unfollows
     await pageB.getByText(wishlistName).click();
-    await pageB.getByRole("button", { name: "Unfollow" }).click();
-    await expect(pageB.getByRole("button", { name: "Follow" })).toBeVisible();
+    await pageB.getByRole("button", { name: "Unfollow this wishlist", exact: true }).click();
+    await expect(pageB.getByRole("button", { name: "Follow this wishlist", exact: true })).toBeVisible();
 
     // User B goes to dashboard and should NOT see the wishlist
     await pageB.goto("/");
@@ -189,7 +235,10 @@ test.describe("Wishlist End-to-End Tests", () => {
     page,
   }) => {
     // Mock RapidAPI response to ensure multiple images are returned
-    await page.route("*rapidapi.com*", async (route) => {
+    // A regex: a glob "*rapidapi.com*" cannot match a full URL because `*` does
+    // not cross "/", so the mock would never apply and the test would call the
+    // real API.
+    await page.route(/rapidapi\.com/, async (route) => {
       const json = {
         status: "success",
         title: "Michael Kors Malone Billfold",

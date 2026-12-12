@@ -43,6 +43,7 @@ import {
   getFollowingStatus,
 } from "../utils/api";
 import { toast } from "sonner";
+import { notifyApiError } from "../utils/notifyApiError";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -56,6 +57,7 @@ import {
 } from "./ui/alert-dialog";
 import { WishlistItemDialog, WishlistItemFormData } from "./WishlistItemDialog";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
+import { safeWebUrl } from "../utils/safeUrl";
 
 interface WishlistItem {
   id: string;
@@ -135,7 +137,7 @@ export function WishlistView({
       toast.success("Wishlist followed");
     } catch (error) {
       console.error("Error following wishlist:", error);
-      toast.error("Failed to follow wishlist");
+      notifyApiError(error, "Failed to follow wishlist");
     }
   };
 
@@ -148,7 +150,7 @@ export function WishlistView({
       toast.success("Wishlist unfollowed");
     } catch (error) {
       console.error("Error unfollowing wishlist:", error);
-      toast.error("Failed to unfollow wishlist");
+      notifyApiError(error, "Failed to unfollow wishlist");
     }
   };
 
@@ -189,7 +191,7 @@ export function WishlistView({
       toast.success("Item added to wishlist!");
     } catch (error) {
       console.error("Error adding item:", error);
-      toast.error("Failed to add item");
+      notifyApiError(error, "Failed to add item");
     }
   };
 
@@ -224,7 +226,7 @@ export function WishlistView({
       toast.success("Item updated!");
     } catch (error) {
       console.error("Error updating item:", error);
-      toast.error("Failed to update item");
+      notifyApiError(error, "Failed to update item");
     }
   };
 
@@ -244,7 +246,7 @@ export function WishlistView({
       toast.success("Item removed from wishlist");
     } catch (error) {
       console.error("Error deleting item:", error);
-      toast.error("Failed to remove item");
+      notifyApiError(error, "Failed to remove item");
     }
   };
 
@@ -270,7 +272,7 @@ export function WishlistView({
       );
     } catch (error) {
       console.error("Error updating item claim status:", error);
-      toast.error("Failed to update item status");
+      notifyApiError(error, "Failed to update item status");
     }
   };
 
@@ -289,7 +291,7 @@ export function WishlistView({
       toast.success("Wishlist deleted");
     } catch (error) {
       console.error("Error deleting wishlist:", error);
-      toast.error("Failed to delete wishlist");
+      notifyApiError(error, "Failed to delete wishlist");
     }
   };
 
@@ -304,13 +306,13 @@ export function WishlistView({
         description: wishlistDescription,
       });
       if (onUpdate) {
-        onUpdate(data.wishlist);
+        onUpdate(data);
       }
       setIsEditTitleDialogOpen(false);
       toast.success("Wishlist updated!");
     } catch (error) {
       console.error("Error updating wishlist:", error);
-      toast.error("Failed to update wishlist");
+      notifyApiError(error, "Failed to update wishlist");
     } finally {
       setIsSubmitting(false);
     }
@@ -330,6 +332,7 @@ export function WishlistView({
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label="Edit wishlist details"
                   onClick={() => setIsEditTitleDialogOpen(true)}
                 >
                   <Pencil className="h-4 w-4" />
@@ -451,9 +454,9 @@ export function WishlistView({
                     <p className="text-sm text-muted-foreground">
                       {item.description}
                     </p>
-                    {item.url && (
+                    {safeWebUrl(item.url) && (
                       <a
-                        href={item.url}
+                        href={safeWebUrl(item.url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-sm text-blue-500 hover:underline flex items-center gap-1"

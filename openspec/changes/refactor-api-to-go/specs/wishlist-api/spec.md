@@ -83,6 +83,29 @@ Mutations of a wishlist or its items, other than claiming, SHALL succeed only fo
 - **WHEN** the owner patches `{ "share_token": "x" }`
 - **THEN** the API responds 422 and the share token is unchanged
 
+### Requirement: Share a wishlist
+`PUT /wishlists/{id}/share` SHALL respond 200 with the wishlist, including its `share_token` and `items`, creating a unique token only when the owner asks and the wishlist has none (wishlists created before share tokens existed). A token that exists SHALL never be replaced. Only the owner SHALL succeed, enforced by row-level security.
+
+#### Scenario: Wishlist without a token
+- **WHEN** the owner of a wishlist that has no `share_token` calls `PUT /wishlists/{id}/share`
+- **THEN** the API responds 200 with a non-empty `share_token` and `GET /wishlists/shared/{token}` with no `Authorization` header responds 200 with that wishlist
+
+#### Scenario: Asking again keeps the token
+- **WHEN** the owner calls `PUT /wishlists/{id}/share` twice, or on a wishlist created with a token
+- **THEN** every response carries the same `share_token`
+
+#### Scenario: Someone else's wishlist
+- **WHEN** a signed-in user who does not own the wishlist calls `PUT /wishlists/{id}/share`
+- **THEN** the API responds 403 if they can read the wishlist (it is already shared) or 404 if they cannot, and a wishlist without a token still has none
+
+#### Scenario: Not signed in, or unknown wishlist
+- **WHEN** a client calls `PUT /wishlists/{id}/share` without a user token, or a user calls it for an id that does not exist or is not a UUID
+- **THEN** the API responds 401, or 404 respectively, and nothing is created
+
+#### Scenario: Other methods
+- **WHEN** a client calls `POST /wishlists/{id}/share`
+- **THEN** the API responds 405 with `Allow` listing `PUT`
+
 ### Requirement: Delete a wishlist
 `DELETE /wishlists/{id}` SHALL delete the wishlist and its items and respond 204 with no body; a later request for it SHALL yield 404.
 

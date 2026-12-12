@@ -33,15 +33,15 @@
 
 <header>
   <h1>refactor-api-to-go</h1>
-  <div class="meta">OpenSpec change &middot; schema <code>spec-driven</code> &middot; generated 2026-11-29 &middot;
-    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: implemented on feature/refactor-api-to-go; deploy and cutover pending</span> &middot; <span class="badge">tasks: 17/20</span></div>
+  <div class="meta">OpenSpec change &middot; schema <code>spec-driven</code> &middot; generated 2026-12-11 &middot;
+    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: implemented on feature/refactor-api-to-go; deploy and cutover pending</span> &middot; <span class="badge">tasks: 19/22</span></div>
   <p><strong>Summary.</strong> Replace the Deno/TypeScript Supabase Edge Function that serves the wishlist API with a Go service on Google Cloud Run. The API is redesigned with correct HTTP semantics rather than parity with the Deno function, and the front-end changes in step. Supabase Auth and Postgres (including row-level security) stay in place. Errors are returned as RFC 9457 problem details with a retry interval, and the UI honors that interval. Source of truth: <code>proposal.md</code>, <code>design.md</code>, <code>tasks.md</code>, <code>specs/wishlist-api/spec.md</code> in this folder.</p>
   <nav><a href="#decisions">Decisions needed</a><a href="#why">Why &amp; what</a><a href="#impact">Impact</a><a href="#diagrams">Diagrams</a><a href="#reqs">Requirements</a><a href="#design">Design decisions</a><a href="#risks">Risks &amp; migration</a><a href="#tasks">Tasks</a></nav>
 </header>
 
 <section id="decisions">
 <h2>1. Decisions needed from you</h2>
-<p>No open decisions. All four were answered and the two that depended on live systems were verified on 2026-11-29 using the Supabase and gcloud CLIs (see Live findings below).</p>
+<p><strong>One decision to confirm (item 7).</strong> The first six were answered and the two that depended on live systems were verified on 2026-11-29 using the Supabase and gcloud CLIs (see Live findings below).</p>
 <table>
 <tr><th>#</th><th>Question</th><th>Decision</th><th>Status</th></tr>
 <tr><td>1</td><td>Claim behavior</td><td>Spec uses <code>claimed</code>; any share-link visitor may toggle it through a new narrow <code>claim_item</code> function that changes only <code>claimed</code>. General item updates stay owner-only.</td><td>Decided and <strong>verified</strong>: claim is broken in production today</td></tr>
@@ -50,6 +50,7 @@
 <tr><td>4</td><td>Delivery</td><td>This proposal on its own branch and PR. OpenSpec 2.x layout migration is a separate change.</td><td>Decided</td></tr>
 <tr><td>5</td><td>HTTP correctness over Deno parity (maintainer direction)</td><td>Use the correct verbs, status codes and field names even where the Deno function did not; backward compatibility in errors and routes is not a goal because the front-end changes anyway. See "Corrections to the Deno behavior".</td><td>Decided</td></tr>
 <tr><td>6</td><td>Use the official Supabase Go SDK (maintainer direction)</td><td>The service uses <code>github.com/supabase/supabase-go</code> for token verification, sign-up and all data access (through PostgREST, as the caller). It replaces the direct <code>pgx</code> connection I had built, which is why there are no database secrets any more.</td><td>Decided and <strong>verified</strong>: 26 contract tests pass against the real service, the built container image and local Supabase; one anonymous read-only request against production returned a correct 404 problem. <strong>Not</strong> measured: production latency of the Auth round trip (see risks).</td></tr>
+<tr><td>7</td><td>Wishlists created before share tokens existed (4 of 6 in production) have no <code>share_token</code>, so their share link read <code>?share=null</code>. Give them a token for everyone now, or only when the owner shares?</td><td><strong>Recommended and implemented: only when the owner shares.</strong> <code>PUT /wishlists/{id}/share</code> creates the token on request. A token makes a wishlist readable by anyone who holds it, so a backfill migration would publish every old wishlist, including ones nobody meant to share.</td><td>Please confirm</td></tr>
 </table>
 <h3>Live findings (2026-11-29, token signing re-checked later)</h3>
 <ul>
@@ -72,6 +73,7 @@
   <li>New Go service in <code>api/</code> implementing the wishlist API with <strong>correct HTTP semantics</strong> (not parity with the Deno function), and the front-end updated in step.</li>
   <li>Deployed as a Cloud Run <em>service</em> (container), not a Cloud Run function.</li>
   <li>Supabase Auth and Postgres, including RLS, are kept. Login, session and password reset stay browser-to-Supabase via supabase-js.</li>
+  <li>New <code>PUT /wishlists/{id}/share</code>: gives a wishlist that has no share token one when its owner shares it (its link read <code>?share=null</code>), and never replaces an existing token. The Share dialog calls it.</li>
   <li>Front-end base URL comes from <code>VITE_API_URL</code>; no fallback to the Edge Function URL.</li>
   <li><span class="badge breaking">BREAKING (API contract)</span> routes, status codes, request fields and error format change (table below). The old UI keeps using the untouched Deno function until the new front-end ships, so there is never a mixed old/new pair.</li>
   <li>HTTP contract suite for the corrected API, run against the Go service locally and in Cloud Run.</li>
@@ -216,8 +218,31 @@ sequenceDiagram
   A-->>V: 200 item
 </pre></figure>
 
+<figure><figcaption>Sharing a wishlist (<code>PUT /wishlists/{id}/share</code>). One conditional write sets the token only while it is empty, as the owner, so a token already handed out is never replaced and row-level security limits it to the owner. When nothing is written, one read says whether a token already exists (200), the wishlist is someone else's (403) or invisible to the caller (404).</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor O as Owner
+  participant A as Go API
+  participant P as PostgREST and Postgres
+  O->>A: PUT /wishlists/{id}/share (Bearer token)
+  A->>P: PATCH wishlist where id and share_token is null, set new token (as the owner)
+  alt a row was updated
+    P-->>A: wishlist and items
+    A-->>O: 200 wishlist with the new share_token
+  else nothing updated
+    A->>P: GET wishlist by id (as the owner)
+    alt not visible to the caller
+      A-->>O: 404 problem+json
+    else owned by the caller and has a token
+      A-->>O: 200 wishlist with its existing share_token
+    else someone else's, or refused
+      A-->>O: 403 problem+json
+    end
+  end
+</pre></figure>
+
 <h3>4.3 Entity-relationship (from <code>supabase/migrations/</code>)</h3>
-<figure><figcaption>Tables the API reads and writes, checked against a live schema dump on 2026-11-29: they match the migrations (only <code>uuid</code> defaults differ). The live <code>items</code> table has <code>claimed</code> and no <code>purchased</code> / <code>purchased_by</code>. <code>claim_item()</code> is added by task 1.2; <code>kv_store</code> is dropped after cutover.</figcaption>
+<figure><figcaption>No schema change for sharing: <code>wishlists.share_token</code> is nullable and unique, and old rows were never given one. Tables the API reads and writes, checked against a live schema dump on 2026-11-29: they match the migrations (only <code>uuid</code> defaults differ). The live <code>items</code> table has <code>claimed</code> and no <code>purchased</code> / <code>purchased_by</code>. <code>claim_item()</code> is added by task 1.2; <code>kv_store</code> is dropped after cutover.</figcaption>
 <pre class="mermaid">
 erDiagram
   AUTH_USERS ||--o{ WISHLISTS : owns
@@ -287,6 +312,7 @@ classDiagram
     &lt;&lt;interface&gt;&gt;
     +ListWishlists(ctx, caller) JSON
     +GetSharedWishlist(ctx, token) JSON
+    +EnsureShareToken(ctx, caller, wishlistID, token) JSON
     +UpdateItem(ctx, caller, wishlistID, itemID, patch) JSON
     +SetClaimed(ctx, wishlistID, itemID, claimed) JSON
     +Follow(ctx, caller, wishlistID) error
@@ -352,6 +378,17 @@ stateDiagram-v2
   Claimed --> Available: DELETE claim
   Available --> [*]: item deleted
   Claimed --> [*]: item deleted
+</pre></figure>
+
+<figure><figcaption>Share token lifecycle of a wishlist.</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> Shareable: created now, token generated
+  [*] --> NoToken: created before tokens existed
+  NoToken --> Shareable: owner calls PUT share
+  Shareable --> Shareable: PUT share again, same token
+  Shareable --> [*]: wishlist deleted
+  NoToken --> [*]: wishlist deleted
 </pre></figure>
 
 <figure><figcaption>Rollout. The Go service is a separate deployment, so the old front-end keeps using the Deno function until the new front-end ships. Rollback redeploys the previous front-end build.</figcaption>
@@ -452,7 +489,7 @@ stateDiagram-v2
 
 <section id="reqs">
 <h2>5. Requirements: <code>wishlist-api</code> (ADDED)</h2>
-<p class="meta">Purpose: Defines the HTTP API the Wishlist front-end uses to manage wishlists, items, claims and follows, using standard HTTP methods, status codes and error formats, independent of the language or host that implements it. Generated from <code>specs/wishlist-api/spec.md</code> (20 requirements).</p>
+<p class="meta">Purpose: Defines the HTTP API the Wishlist front-end uses to manage wishlists, items, claims and follows, using standard HTTP methods, status codes and error formats, independent of the language or host that implements it. Generated from <code>specs/wishlist-api/spec.md</code> (23 requirements).</p>
 <table>
 <tr><th>Requirement</th><th>Description (normative text)</th><th>Scenarios</th></tr>
 <tr><td>Request authentication</td><td>The API SHALL identify the caller from a Supabase-issued bearer token in the <code>Authorization</code> header and SHALL reject requests to a protected route that carry no valid token with 401. Reading a wishlist by share token and claiming or releasing an item SHALL NOT require a user token.</td><td>Missing token on a protected route; Expired or forged token; Public routes need no token</td></tr>
@@ -462,6 +499,7 @@ stateDiagram-v2
 <tr><td>Create a wishlist</td><td><code>POST /wishlists</code> SHALL create a wishlist owned by the caller from <code>name</code> and optional <code>description</code>, generate a unique <code>share_token</code>, and respond 201 with a <code>Location</code> header for the new wishlist and the wishlist, including an empty <code>items</code> array, as the body.</td><td>Create succeeds</td></tr>
 <tr><td>Read a wishlist</td><td><code>GET /wishlists/{id}</code> and <code>GET /wishlists/shared/{token}</code> SHALL return the wishlist with its items. An id or token that does not match a wishlist, including a malformed id, SHALL yield 404.</td><td>Read by share token; Unknown or malformed id</td></tr>
 <tr><td>Update a wishlist</td><td><code>PATCH /wishlists/{id}</code> SHALL change only the supplied <code>name</code> and <code>description</code> and respond 200 with the updated wishlist. A body with no recognised field, or with any other field such as <code>id</code>, <code>user_id</code> or <code>share_token</code>, SHALL be rejected with 422 and change nothing.</td><td>Owner renames; Read-only field supplied</td></tr>
+<tr><td>Share a wishlist</td><td><code>PUT /wishlists/{id}/share</code> SHALL respond 200 with the wishlist, including its <code>share_token</code> and <code>items</code>, creating a unique token only when the owner asks and the wishlist has none (wishlists created before share tokens existed). A token that exists SHALL never be replaced. Only the owner SHALL succeed, enforced by row-level security.</td><td>Wishlist without a token; Asking again keeps the token; Someone else's wishlist; Not signed in, or unknown wishlist; Other methods</td></tr>
 <tr><td>Delete a wishlist</td><td><code>DELETE /wishlists/{id}</code> SHALL delete the wishlist and its items and respond 204 with no body; a later request for it SHALL yield 404.</td><td>Owner deletes</td></tr>
 <tr><td>Add an item</td><td><code>POST /wishlists/{id}/items</code> SHALL create an item from <code>url</code>, <code>description</code>, <code>title</code> (default <code>New Item</code>), <code>image_url</code> and <code>image_urls</code>, and respond 201 with a <code>Location</code> header and the item. Field names SHALL match those in responses.</td><td>Title defaulting; Image fields persisted</td></tr>
 <tr><td>Update an item</td><td><code>PATCH /wishlists/{id}/items/{itemId}</code> SHALL change only the supplied fields among <code>title</code>, <code>url</code>, <code>description</code>, <code>image_url</code> and <code>image_urls</code> and respond 200 with the item. Selecting an item's image is done with this route. Any other field SHALL be rejected with 422.</td><td>Partial update; Select an image</td></tr>
@@ -511,6 +549,7 @@ stateDiagram-v2
 <tr><td>Correct HTTP semantics over Deno parity</td><td>Maintainer direction. 201/204 status codes, <code>PUT</code>/<code>DELETE</code> for claim and follow (idempotent, so the client can retry them), field whitelists on <code>PATCH</code>, items scoped to their wishlist, 405 with <code>Allow</code>, one set of field names, <code>no-store</code> caching, full CORS methods. See the corrections table.</td><td>Keep Deno's shapes (rejected); <code>POST .../follow</code> returning 201/409 (rejected: not idempotent)</td></tr>
 <tr><td>Security hardening from the pre-merge scan</td><td>Only http(s) item URLs are stored (422 otherwise) and the page refuses to render any other link, since rows can also be written straight to Supabase; every response has <code>nosniff</code>; logs hold the route template, not the raw path (share tokens are bearer capabilities).</td><td>Validate only in the UI (bypassed by direct writes); log raw paths (leaks share links to log readers)</td></tr>
 <tr><td><code>VITE_API_URL</code>, no fallback</td><td>Old and new stacks are separate deployments; a fallback to the Deno URL would call routes that no longer match.</td><td>Fallback URL for instant rollback (rejected: rollback is redeploying the previous front-end)</td></tr>
+<tr><td>Create a share token on request, not by migration</td><td>A token makes a wishlist public to anyone holding it. Creating it when the owner shares keeps unshared wishlists private; the conditional write (only while the token is null) makes it safe under concurrent requests and keeps handed-out links valid.</td><td>Backfill migration giving every old wishlist a token (publishes wishlists nobody chose to share); generate the token in the browser and PATCH it (client-chosen tokens, and <code>share_token</code> is deliberately not patchable)</td></tr>
 <tr><td>Contract suite first (TDD)</td><td>Defines the corrected contract before the Go service exists; run against the service locally and in Cloud Run.</td><td>Unit tests only; running it against the Deno function (no longer matches the contract)</td></tr>
 </table>
 </section>
@@ -544,7 +583,7 @@ stateDiagram-v2
 </section>
 
 <section id="tasks">
-<h2>8. Tasks (18 of 21 complete)</h2>
+<h2>8. Tasks (19 of 22 complete)</h2>
 <div class="card"><h3>1. Establish the contract</h3><ul>
 <li>&#9745; 1.1 Dump the live Supabase schema and RLS policies; confirm items use <code>claimed</code> (not <code>purchased</code>) and record differences from <code>supabase/migrations/</code>. Done 2026-11-29 via <code>supabase db dump --linked</code>: items has only <code>claimed</code>; the <code>items</code> UPDATE policy is owner-only; the deployed <code>server</code> function matches the repo; findings are recorded in design.md and proposal.md.</li>
 <li>&#9745; 1.2 Add a reconciling migration: the <code>claim_item</code> function (changes only <code>claimed</code>, executable by <code>anon</code>) and the <code>uuid</code> default alignment; verify <code>supabase db reset</code> reproduces the live schema and a non-owner can change only <code>claimed</code>. Done 2026-11-30 against an isolated local Supabase: a clean database built from <code>supabase/migrations/</code> matches a fresh production dump in 102 identical statements, differing only by the new <code>claim_item</code> function and 8 duplicate indexes that exist only in production on the legacy <code>kv_store</code> table; as <code>anon</code>, <code>claim_item</code> claims and releases an item on a shared wishlist, returns nothing for an unshared wishlist or unknown id, and direct <code>UPDATE</code> of <code>items</code> changes 0 rows.</li>
@@ -561,6 +600,7 @@ stateDiagram-v2
 <li>&#9745; 3.2 Implement item routes (add 201, update, delete 204, claim via PUT/DELETE through <code>claim_item</code>) scoped to the wishlist in the path, and verify the contract scenarios pass. Done: contract scenarios pass; item routes verified against the wishlist in the path.</li>
 <li>&#9745; 3.3 Implement follow (PUT/DELETE/GET) and the sign-up proxy (201/409/422/429) and verify the contract scenarios pass. Done: contract scenarios pass.</li>
 <li>&#9745; 3.4 Run the whole contract suite against the Go service and verify zero failures. Done: the whole contract suite (22 tests) passes against the Go service run natively, via <code>go run</code>, via <code>api/scripts/contract.sh</code>, and as the built container image.</li>
+<li>&#9745; 3.5 Add <code>PUT /wishlists/{id}/share</code> so a wishlist without a share token gets one when its owner shares it, and make the Share dialog request it instead of building <code>?share=null</code>; verify the contract scenarios in <code>specs/wishlist-api/spec.md</code> and a browser test that shares a wishlist whose token was cleared and opens the link with no account. Done: contract tests <code>TestShare_*</code> (4), store and route unit tests, 5 component tests and the e2e test pass.</li>
 </ul></div>
 <div class="card"><h3>4. Deployment and front-end</h3><ul>
 <li>&#9745; 4.1 Add <code>api/Dockerfile</code> (multi-stage, distroless or alpine, listens on <code>$PORT</code>) and verify <code>docker build</code> plus a local run answers <code>/healthz</code>. Done: the image builds (20 MB, distroless, non-root) and answers <code>/healthz</code>; the full contract suite passes against the running container.</li>

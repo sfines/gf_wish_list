@@ -19,6 +19,7 @@
 - [x] 3.2 Implement item routes (add 201, update, delete 204, claim via PUT/DELETE through `claim_item`) scoped to the wishlist in the path, and verify the contract scenarios pass. Done: contract scenarios pass; item routes verified against the wishlist in the path.
 - [x] 3.3 Implement follow (PUT/DELETE/GET) and the sign-up proxy (201/409/422/429) and verify the contract scenarios pass. Done: contract scenarios pass.
 - [x] 3.4 Run the whole contract suite against the Go service and verify zero failures. Done: the whole contract suite (22 tests) passes against the Go service run natively, via `go run`, via `api/scripts/contract.sh`, and as the built container image.
+- [x] 3.5 Add `PUT /wishlists/{id}/share` so a wishlist without a share token gets one when its owner shares it, and make the Share dialog request it instead of building `?share=null`; verify the contract scenarios in `specs/wishlist-api/spec.md` and a browser test that shares a wishlist whose token was cleared and opens the link with no account. Done: contract tests `TestShare_*` (4), store and route unit tests, 5 component tests and the e2e test pass.
 
 ## 4. Deployment and front-end
 

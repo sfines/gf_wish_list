@@ -18,7 +18,7 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 3. Runs `pnpm install --frozen-lockfile`. It fails instead of rewriting the lockfile; if `package.json` and the lockfile disagree, fix that deliberately with `pnpm install` and commit both.
 4. Creates a git-ignored `.env.local` with `VITE_APP_URL=http://localhost:5173` if none exists. An existing file is never touched.
 5. If Go is installed, downloads the modules for `api/` (`go mod download`); otherwise prints a note. Front-end work does not need Go; API work needs Go >= 1.26.
-6. With `SETUP_PLAYWRIGHT=1`, also runs `pnpm exec playwright install chromium`.
+6. With `SETUP_PLAYWRIGHT=1`, also runs `pnpm exec playwright install chromium firefox`.
 
 ## Things to know
 
@@ -43,15 +43,22 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 | Unit tests (vitest + jsdom) | `pnpm test` |
 | Production build to `build/` | `pnpm build` |
 | Run the container (http://localhost:8092) | `docker compose up --build` |
-| E2E tests (Playwright) | `SETUP_PLAYWRIGHT=1 .agents/prepare`, start the app, then `pnpm test:e2e` |
+| E2E tests (Playwright, Chromium and Firefox) | `SETUP_PLAYWRIGHT=1 .agents/prepare`, start the stack (see below), then `pnpm test:e2e` |
 
-E2E tests hit `BASE_URL`, default `http://localhost:8092`. Point it at the dev server with `BASE_URL=http://localhost:5173 pnpm test:e2e` if you are not using Docker.
+E2E tests run in Chromium and Firefox (`--project=chromium` or `--project=firefox` to pick one; `PW_CHANNEL=chrome` runs the Chromium project in an installed Google Chrome). They sign up real users, so run them against a **throwaway** Supabase, never your own stack's data and never production. A setup that keeps your stack safe:
+
+1. Make a scratch directory, `supabase init` in it, give it its own `project_id`, shift every port in `supabase/config.jsonc` by 1000, copy this repo's `supabase/migrations/` into it, and `supabase start -x studio,realtime,storage-api,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor,postgres-meta` (Auth, REST and Postgres are all the app needs). Its API is then `http://127.0.0.1:55321`; the local anon key is the same as the one the app already contains.
+2. Run the Go API against it on a **free** port: `SUPABASE_URL=http://127.0.0.1:55321 SUPABASE_ANON_KEY=<anon key> PORT=18088 go run ./cmd/server`. Check the port first (`lsof -iTCP:18088`): another process on 8080 will answer `/healthz` with a 404 and the symptom is a wall of failing tests.
+3. Run the dev server pointed at both: `VITE_API_URL=http://127.0.0.1:18088 VITE_SUPABASE_URL=http://127.0.0.1:55321 pnpm exec vite --port 5173 --strictPort --host localhost`.
+4. `BASE_URL=http://localhost:5173 pnpm test:e2e`.
+
+The tests stub RapidAPI, the CORS proxies and the product-image CDN, so they need no internet and spend no API quota. After a Playwright upgrade run `pnpm exec playwright install chromium firefox` again, or every test fails with "Executable doesn't exist".
 
 ## Verify the setup
 
-Run `pnpm test`; it should pass (10 files, 60 tests when this was written; React `act` and props warnings in the output are existing noise). If you work on the API, also run `cd api && go vet ./... && go test ./...`; the contract and store integration tests skip themselves unless configured, so also run `api/scripts/contract.sh` with a local Supabase running.
+Run `pnpm test`; it should pass (19 files, 95 tests when this was written; React `act` and props warnings in the output are existing noise). If you work on the API, also run `cd api && go vet ./... && go test ./...`; the contract and store integration tests skip themselves unless configured, so also run `api/scripts/contract.sh` with a local Supabase running.
 
-`pnpm typecheck` is **already failing on the baseline** (about 76 errors): the legacy Hono function under `src/supabase/functions/server/` and test files lacking vitest globals types. These are not setup problems. Compare the error count before and after your change instead of expecting zero.
+`pnpm typecheck` still reports about 28 errors on the baseline, all in the legacy Hono function under `src/supabase/functions/server/` and in tests that predate this work. They are not setup problems; compare the count before and after your change instead of expecting zero.
 
 ## Troubleshooting
 

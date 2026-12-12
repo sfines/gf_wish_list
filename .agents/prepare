@@ -9,7 +9,7 @@
 #   3. Installs dependencies from pnpm-lock.yaml without modifying it.
 #   4. Creates a git-ignored .env.local for local development if missing.
 #   5. Downloads the Go modules for api/ if Go is installed (a note if not).
-#   6. Optionally installs Playwright's Chromium (SETUP_PLAYWRIGHT=1).
+#   6. Optionally installs Playwright's Chromium and Firefox (SETUP_PLAYWRIGHT=1).
 #
 # It never writes secrets: the Supabase project id and anon key are committed in
 # src/utils/supabase/info.tsx, and the only env var the app reads is VITE_APP_URL.
@@ -73,8 +73,8 @@ fi
 # BASE_URL (default http://localhost:8092, i.e. `docker compose up`), so it is
 # not installed by default.
 if [ "${SETUP_PLAYWRIGHT:-0}" = "1" ]; then
-  log "installing Playwright chromium"
-  pnpm exec playwright install chromium
+  log "installing Playwright chromium and firefox"
+  pnpm exec playwright install chromium firefox
 fi
 
 log "done"

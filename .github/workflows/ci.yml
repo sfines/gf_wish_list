@@ -21,14 +21,14 @@ jobs:
     name: Front-end test and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         # package.json has no "packageManager" field, so pin the version here (lockfileVersion 9.0 works with pnpm 9+).
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           # package.json "engines" requires Node 22.22+/24.15+/26; the Dockerfile builds on node:24.
           node-version: 24
@@ -45,9 +45,9 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum

@@ -1,5 +1,8 @@
 import { test, expect, Browser, Page } from "@playwright/test";
-import { signUpAndCreateWishlist, stubThirdParties } from "./helpers";
+import {
+  signUpAndCreateWishlist,
+  stubThirdParties,
+} from "./helpers";
 
 // A share link is meant for people who have no account. They must land on the
 // wishlist, never on the sign-in page, including while it is still loading.
@@ -88,6 +91,72 @@ test.describe("Opening a share link without an account", () => {
     await page.getByRole("button", { name: "Go to sign in" }).click();
     await expect(page.getByRole("tab", { name: "Sign Up" })).toBeVisible();
     expect(new URL(page.url()).search).toBe("");
+    await context.close();
+  });
+});
+
+// Wishlists created before share tokens existed have none. Sharing one used to
+// produce "https://.../?share=null", which opens the sign-in page.
+test.describe("Sharing a wishlist that has no share token yet", () => {
+  test("gives the owner a working link", async ({ browser }) => {
+    const owner = await browser.newContext();
+    const page = await owner.newPage();
+    await stubThirdParties(page);
+
+    // Learn where Supabase is, and its public key, from the app's own sign-in.
+    let supabase: { origin: string; apikey: string } | undefined;
+    page.on("request", (r) => {
+      const m = r.url().match(/^(.*)\/auth\/v1\//);
+      if (m && r.headers()["apikey"]) {
+        supabase = { origin: m[1], apikey: r.headers()["apikey"] };
+      }
+    });
+    const { wishlistName } = await signUpAndCreateWishlist(page);
+
+    // Make it a legacy wishlist: as its owner, clear the token.
+    expect(supabase, "the app signed in through Supabase").toBeTruthy();
+    const accessToken = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith("-auth-token"));
+      return JSON.parse(localStorage.getItem(key!)!).access_token as string;
+    });
+    const cleared = await page.request.patch(
+      `${supabase!.origin}/rest/v1/wishlists?name=eq.${encodeURIComponent(wishlistName)}`,
+      {
+        headers: {
+          apikey: supabase!.apikey,
+          Authorization: `Bearer ${accessToken}`,
+          Prefer: "return=representation",
+        },
+        data: { share_token: null },
+      }
+    );
+    expect(cleared.ok()).toBe(true);
+    const rows = await cleared.json();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].share_token).toBeNull();
+
+    // The owner opens it afresh and shares it.
+    await page.reload();
+    await page.getByText(wishlistName).click();
+    await page.getByRole("button", { name: "Share" }).click();
+    const link = page.locator("input[readonly]");
+    await expect(link).toHaveValue(/\?share=[0-9a-f-]{36}$/);
+    const shareUrl = await link.inputValue();
+    expect(shareUrl).not.toContain("null");
+
+    // Asking again (closing and reopening the dialog) keeps the same link.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Share" }).click();
+    await expect(page.locator("input[readonly]")).toHaveValue(shareUrl);
+    await owner.close();
+
+    // Someone with no account opens it and sees the wishlist.
+    const { context, page: guest } = await visitor(browser);
+    await guest.goto(shareUrl);
+    await expect(
+      guest.getByRole("heading", { name: wishlistName })
+    ).toBeVisible();
+    await neverSawSignIn(guest);
     await context.close();
   });
 });

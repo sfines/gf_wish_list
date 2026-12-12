@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review: refactor-api-to-go</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#5c6570; --line:#d9dde3; --card:#f6f8fa; --accent:#0b5fff; --warn:#b54708; --warnbg:#fff4e5; --ok:#067647; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --fg:#e8eaed; --muted:#9aa4b0; --line:#2c333b; --card:#1c2128; --accent:#6ea0ff; --warn:#f5b461; --warnbg:#2b2113; --ok:#4cc38a; --bad:#ff7b72; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; } h2 { margin: 40px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 1.3rem; }
+  h3 { margin: 24px 0 6px; font-size: 1.05rem; } p, li { max-width: 80ch; }
+  code { background: var(--card); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  nav { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 16px 0; }
+  nav a { margin-right: 14px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: .9rem; }
+  .badge { display:inline-block; padding: 1px 8px; border-radius: 999px; font-size: .78rem; font-weight: 600; border: 1px solid var(--line); }
+  .ok { color: var(--ok); } .breaking { color: var(--bad); border-color: var(--bad); }
+  .callout { background: var(--warnbg); border: 1px solid var(--warn); border-radius: 8px; padding: 4px 16px 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px 10px; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: .93rem; } th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--card); }
+  figure { margin: 14px 0 24px; } figcaption { color: var(--muted); font-size: .9rem; margin-bottom: 6px; }
+  .mermaid { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; text-align: center; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--muted); font-size: .85rem; } pre { overflow-x: auto; background: var(--card); padding: 10px; border-radius: 6px; font-size: .82rem; }
+  .scn { margin: 4px 0 4px 16px; color: var(--muted); font-size: .92rem; } .scn b { color: var(--fg); }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>refactor-api-to-go</h1>
+  <div class="meta">OpenSpec change &middot; schema <code>spec-driven</code> &middot; generated 2026-11-29 &middot;
+    <span class="badge ok">validate --strict: passed</span> &middot; <span class="badge">status: implemented on feature/refactor-api-to-go; deploy and cutover pending</span> &middot; <span class="badge">tasks: 17/20</span></div>
+  <p><strong>Summary.</strong> Replace the Deno/TypeScript Supabase Edge Function that serves the wishlist API with a Go service on Google Cloud Run. The API is redesigned with correct HTTP semantics rather than parity with the Deno function, and the front-end changes in step. Supabase Auth and Postgres (including row-level security) stay in place. Errors are returned as RFC 9457 problem details with a retry interval, and the UI honors that interval. Source of truth: <code>proposal.md</code>, <code>design.md</code>, <code>tasks.md</code>, <code>specs/wishlist-api/spec.md</code> in this folder.</p>
+  <nav><a href="#decisions">Decisions needed</a><a href="#why">Why &amp; what</a><a href="#impact">Impact</a><a href="#diagrams">Diagrams</a><a href="#reqs">Requirements</a><a href="#design">Design decisions</a><a href="#risks">Risks &amp; migration</a><a href="#tasks">Tasks</a></nav>
+</header>
+
+<section id="decisions">
+<h2>1. Decisions needed from you</h2>
+<p>No open decisions. All four were answered and the two that depended on live systems were verified on 2026-11-29 using the Supabase and gcloud CLIs (see Live findings below).</p>
+<table>
+<tr><th>#</th><th>Question</th><th>Decision</th><th>Status</th></tr>
+<tr><td>1</td><td>Claim behavior</td><td>Spec uses <code>claimed</code>; any share-link visitor may toggle it through a new narrow <code>claim_item</code> function that changes only <code>claimed</code>. General item updates stay owner-only.</td><td>Decided and <strong>verified</strong>: claim is broken in production today</td></tr>
+<tr><td>2</td><td>Error format and retry (updated)</td><td>RFC 9457 <code>application/problem+json</code> with accurate codes (401, 403, 404, 409, 429, 503). Retry interval in the <code>Retry-After</code> header, mirrored as <code>retry_after</code> in the body. UI honors it.</td><td>Decided. <strong>Defaults I chose, change freely:</strong> auto-retry only GET/DELETE, max 2 times, only if interval &le; 30 s; POST/PATCH never auto-retried; global cooldown; server default intervals 30 s (503) and 60 s (429).</td></tr>
+<tr><td>3</td><td>Cloud Run project and region</td><td>Project <code>gen-lang-client-0031720583</code>, Go service in <code>us-west2</code> (nearest to Supabase in N. California); nginx front-end stays in <code>us-central1</code>.</td><td>Decided and <strong>verified</strong>; round-trip check vs <code>us-west1</code> in task 4.2</td></tr>
+<tr><td>4</td><td>Delivery</td><td>This proposal on its own branch and PR. OpenSpec 2.x layout migration is a separate change.</td><td>Decided</td></tr>
+<tr><td>5</td><td>HTTP correctness over Deno parity (maintainer direction)</td><td>Use the correct verbs, status codes and field names even where the Deno function did not; backward compatibility in errors and routes is not a goal because the front-end changes anyway. See "Corrections to the Deno behavior".</td><td>Decided</td></tr>
+<tr><td>6</td><td>Use the official Supabase Go SDK (maintainer direction)</td><td>The service uses <code>github.com/supabase/supabase-go</code> for token verification, sign-up and all data access (through PostgREST, as the caller). It replaces the direct <code>pgx</code> connection I had built, which is why there are no database secrets any more.</td><td>Decided and <strong>verified</strong>: 26 contract tests pass against the real service, the built container image and local Supabase; one anonymous read-only request against production returned a correct 404 problem. <strong>Not</strong> measured: production latency of the Auth round trip (see risks).</td></tr>
+</table>
+<h3>Live findings (2026-11-29, token signing re-checked later)</h3>
+<ul>
+  <li>The deployed <code>server</code> function is <strong>identical</strong> to <code>supabase/functions/server/index.ts</code>. Its claim route writes <code>purchased</code> and <code>purchased_by</code>.</li>
+  <li>The live <code>items</code> table has <code>claimed</code> and <strong>no</strong> <code>purchased</code> / <code>purchased_by</code>; its UPDATE policy is owner-only. <strong>Claiming is broken in production today</strong> for both reasons (inferred from code and schema; no production data was written to test it).</li>
+  <li>Live tables, columns, constraints and policies otherwise match <code>supabase/migrations/</code>, except <code>uuid</code> defaults (<code>gen_random_uuid()</code> vs <code>uuid_generate_v4()</code>).</li>
+  <li>A second function, legacy <code>make-server-a8f4bfaf</code> (version 8), is still <strong>ACTIVE</strong> in production and is added to the cleanup in task 5.2.</li>
+  <li>Cloud Run already runs <code>wishlist-app</code> in <code>us-central1</code> in project <code>gen-lang-client-0031720583</code>; Supabase "Wishlist Application" is in West US (North California).</li>
+  <li>Production signs user tokens with the <strong>legacy shared secret</strong>: its JWKS endpoint returns <code>{"keys":[]}</code>. The SDK can only check such tokens by asking the Auth server, so each protected request costs one extra round trip until the project moves to asymmetric signing keys (a dashboard setting, no code change).</li>
+  <li>The public-read policy (<code>share_token IS NOT NULL</code>) exists in production as described; it remains out of scope.</li>
+</ul>
+</section>
+
+<section id="why">
+<h2>2. Why and what changes</h2>
+<h3>Why</h3>
+<p>The backend is one ~400-line Deno function (<code>supabase/functions/server/index.ts</code>) plus an unused legacy Hono/KV copy under <code>src/supabase/functions/server/</code> that breaks <code>pnpm typecheck</code>. The maintainer wants the backend in Go. Supabase Edge Functions only run Deno, so the API needs its own host; the project already deploys to Cloud Run.</p>
+<h3>What changes</h3>
+<ul>
+  <li>New Go service in <code>api/</code> implementing the wishlist API with <strong>correct HTTP semantics</strong> (not parity with the Deno function), and the front-end updated in step.</li>
+  <li>Deployed as a Cloud Run <em>service</em> (container), not a Cloud Run function.</li>
+  <li>Supabase Auth and Postgres, including RLS, are kept. Login, session and password reset stay browser-to-Supabase via supabase-js.</li>
+  <li>Front-end base URL comes from <code>VITE_API_URL</code>; no fallback to the Edge Function URL.</li>
+  <li><span class="badge breaking">BREAKING (API contract)</span> routes, status codes, request fields and error format change (table below). The old UI keeps using the untouched Deno function until the new front-end ships, so there is never a mixed old/new pair.</li>
+  <li>HTTP contract suite for the corrected API, run against the Go service locally and in Cloud Run.</li>
+  <li>Every error is an <strong>RFC 9457</strong> problem details object (<code>application/problem+json</code>: <code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code>) with accurate status codes. Raw database messages are no longer returned.</li>
+  <li>Temporary failures (429, 503) carry a retry interval: <code>Retry-After</code> header plus a <code>retry_after</code> body member. RFC 9457 itself defines no retry member, so the interval uses HTTP's header and mirrors it as an extension member; CORS exposes the header.</li>
+  <li><strong>UI change:</strong> a shared request helper parses problem details and honors the retry interval; every failure toast shows the server's message and "Try again in N seconds". Today the components show fixed strings and discard the server message.</li>
+  <li><span class="badge breaking">BREAKING (internal)</span> Remove the Deno function, <code>supabase/functions/_shared/</code>, the legacy Hono/KV code and the unused <code>kv_store_a8f4bfaf</code> table after cutover.</li>
+</ul>
+<h3>Corrections to the Deno behavior</h3>
+<table>
+<tr><th>Area</th><th>Deno function today</th><th>Go API</th></tr>
+<tr><td>Create (<code>POST /wishlists</code>, <code>POST .../items</code>)</td><td>200, no <code>Location</code></td><td>201 with <code>Location</code></td></tr>
+<tr><td>Delete (wishlist, item)</td><td>200 <code>{ "success": true }</code></td><td>204, no body</td></tr>
+<tr><td>Claim</td><td><code>PATCH .../claim</code> with <code>{claimed}</code>; writes nonexistent <code>purchased</code> columns (broken)</td><td><code>PUT .../claim</code> claims, <code>DELETE .../claim</code> releases, via <code>claim_item</code>; idempotent; no user token</td></tr>
+<tr><td>Follow</td><td><code>POST .../follow</code>; a duplicate is an error</td><td><code>PUT .../follow</code> (idempotent 204); <code>DELETE</code> 204</td></tr>
+<tr><td>Select image</td><td><code>PATCH .../image</code> (redundant sub-path, unused by the UI)</td><td>removed; <code>PATCH</code> the item's <code>image_url</code></td></tr>
+<tr><td>Item field names</td><td>request <code>ogImageUrl</code>, response <code>image_url</code></td><td><code>image_url</code> / <code>image_urls</code> both ways</td></tr>
+<tr><td><code>PATCH /wishlists/{id}</code></td><td>the whole body goes to the database, so <code>id</code> and <code>share_token</code> can be overwritten</td><td>only <code>name</code> and <code>description</code>; anything else is 422</td></tr>
+<tr><td>Item routes</td><td>the wishlist id in the URL is ignored</td><td>the item must belong to that wishlist, else 404</td></tr>
+<tr><td>Wrong verb on a known path</td><td>400</td><td>405 with <code>Allow</code></td></tr>
+<tr><td>Bad input</td><td>raw database text, 400</td><td>400 malformed JSON, 415 wrong media type, 422 invalid field</td></tr>
+<tr><td>Not found</td><td>400</td><td>404, including malformed ids</td></tr>
+<tr><td>Errors</td><td><code>{ "error": &lt;raw database message&gt; }</code>, always 400</td><td>RFC 9457, accurate status, no internals</td></tr>
+<tr><td>CORS</td><td>no <code>Access-Control-Allow-Methods</code></td><td>all methods listed; <code>Retry-After</code> exposed</td></tr>
+<tr><td>Caching</td><td>none set</td><td><code>Cache-Control: no-store</code></td></tr>
+</table>
+<p><strong>Capabilities:</strong> new <code>wishlist-api</code> and new <code>client-error-handling</code>; no modified capabilities (no main specs exist yet).</p>
+</section>
+
+<section id="impact">
+<h2>3. Impact</h2>
+<table>
+<tr><th>Area</th><th>Change</th></tr>
+<tr><td>New</td><td><code>api/</code> (Go module, Dockerfile), Cloud Run deploy script, contract tests, local compose service</td></tr>
+<tr><td>Changed</td><td><code>src/utils/api.ts</code> (base URL, shared request helper, <code>ApiError</code>), <code>catch</code> blocks in <code>WishlistView.tsx</code>, <code>WishlistDashboard.tsx</code>, <code>App.tsx</code>, <code>AuthForm.tsx</code>, <code>api.test.ts</code>, <code>.env.example</code>, <code>docker-compose.yml</code>, <code>deploy-cloud-run.sh</code> or sibling, <code>.agents/prepare</code> and the setup skill (Go toolchain)</td></tr>
+<tr><td>Removed (after cutover)</td><td><code>supabase/functions/server/</code>, <code>supabase/functions/_shared/</code>, <code>src/supabase/functions/server/</code>, table <code>kv_store_a8f4bfaf</code></td></tr>
+<tr><td>Unchanged</td><td>Supabase Auth flows, schema and RLS (other than the flagged follow-ups), client-side OG image fetching</td></tr>
+<tr><td>Secrets</td><td><strong>None.</strong> The service holds only the Supabase URL and the public anon key; no database password, JWT secret or secret key, so it cannot bypass RLS</td></tr>
+<tr><td>Out of scope (separate changes)</td><td>Public-read RLS policy (<code>share_token IS NOT NULL</code> exposes every wishlist to anyone with the anon key); hardcoded RapidAPI key in <code>src/utils/fetchOgImage.ts</code>; server-side OG fetching</td></tr>
+</table>
+</section>
+
+<section id="diagrams">
+<h2>4. Diagrams</h2>
+
+<h3>4.1 Architecture: current vs proposed</h3>
+<figure><figcaption>Current: the browser calls a Deno edge function that proxies to PostgREST with the user's JWT.</figcaption>
+<pre class="mermaid">
+flowchart LR
+  B["Browser (React + supabase-js)"]
+  subgraph SB["Supabase"]
+    EF["Edge Function 'server' (Deno)"]
+    AU["Auth (GoTrue)"]
+    PR["PostgREST"]
+    DB[("Postgres + RLS")]
+  end
+  B -- "login, session, reset" --> AU
+  B -- "REST /functions/v1/server/*" --> EF
+  EF -- "user JWT" --> PR
+  PR --> DB
+  EF -- "signup" --> AU
+</pre>
+</figure>
+
+<figure><figcaption>Proposed: the Edge Function is replaced by a Go service on Cloud Run that uses the official Supabase Go SDK. It calls only Supabase's public APIs with the user's token, so RLS keeps applying and the service holds no database or signing secrets.</figcaption>
+<pre class="mermaid">
+flowchart LR
+  B["Browser (React + supabase-js)"]
+  subgraph GCP["Google Cloud"]
+    API["Go API (Cloud Run), URL + anon key only"]
+  end
+  subgraph SB["Supabase"]
+    AU["Auth (GoTrue)"]
+    PR["PostgREST"]
+    DB[("Postgres + RLS")]
+  end
+  B -- "login, session, reset" --> AU
+  B -- "REST via VITE_API_URL" --> API
+  API -- "verify token, sign up (SDK auth)" --> AU
+  API -- "user token (SDK postgrest)" --> PR
+  PR --> DB
+</pre></figure>
+
+<h3>4.2 Sequence diagrams</h3>
+<figure><figcaption>Authenticated request, e.g. <code>GET /wishlists</code>. The caller's token is attached to the PostgREST request, so Postgres runs it as that user and RLS filters the rows. Tokens signed with the legacy secret need the Auth call; asymmetric ones are checked locally.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as Browser
+  participant A as Go API
+  participant G as Supabase Auth
+  participant P as PostgREST and Postgres
+  U->>A: GET /wishlists (Bearer token)
+  A->>G: verify token (local JWKS, or GET /auth/v1/user for legacy tokens)
+  alt rejected or missing
+    A-->>U: 401 problem+json
+  else Auth unreachable
+    A-->>U: 503 problem+json, Retry-After 30
+  else valid
+    A->>P: GET wishlists with items (token attached, RLS filters)
+    A->>P: GET followed wishlists
+    alt dependency down
+      A-->>U: 503 problem+json, Retry-After 30
+    else ok
+      A-->>U: 200 {wishlists, following}
+    end
+  end
+</pre></figure>
+
+<figure><figcaption>Sign-up goes through the SDK's Auth client. Only the new user's id and email come back; the browser then signs in with Supabase directly.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as Browser
+  participant A as Go API
+  participant G as Supabase Auth
+  U->>A: POST /signup {email, password, name}
+  A->>G: sign up (user_metadata.full_name = name)
+  alt accepted
+    G-->>A: user and session
+    A-->>U: 201 {id, email} (no session)
+  else already registered
+    A-->>U: 409 problem+json
+  else weak password or invalid email
+    A-->>U: 422 problem+json
+  else rate limited or unavailable
+    A-->>U: 429 or 503 problem+json with Retry-After
+  end
+</pre></figure>
+
+<figure><figcaption>Anonymous share-link read and claim. Claim calls the <code>claim_item</code> function, which updates only <code>claimed</code> (decision 1).</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor V as Visitor
+  participant A as Go API
+  participant D as PostgREST and Postgres
+  V->>A: GET /wishlists/shared/{token}
+  A->>D: GET by share_token (anon key only)
+  D-->>A: wishlist and items
+  A-->>V: 200 wishlist
+  V->>A: PUT .../items/{id}/claim (no token)
+  A->>D: RPC claim_item(wishlist, item, true) (anon key only)
+  D-->>A: updated item (only claimed changes)
+  A-->>V: 200 item
+</pre></figure>
+
+<h3>4.3 Entity-relationship (from <code>supabase/migrations/</code>)</h3>
+<figure><figcaption>Tables the API reads and writes, checked against a live schema dump on 2026-11-29: they match the migrations (only <code>uuid</code> defaults differ). The live <code>items</code> table has <code>claimed</code> and no <code>purchased</code> / <code>purchased_by</code>. <code>claim_item()</code> is added by task 1.2; <code>kv_store</code> is dropped after cutover.</figcaption>
+<pre class="mermaid">
+erDiagram
+  AUTH_USERS ||--o{ WISHLISTS : owns
+  AUTH_USERS ||--o{ WISHLIST_FOLLOWERS : follows
+  WISHLISTS ||--o{ ITEMS : contains
+  WISHLISTS ||--o{ WISHLIST_FOLLOWERS : "followed by"
+  AUTH_USERS {
+    uuid id PK
+  }
+  WISHLISTS {
+    uuid id PK
+    uuid user_id FK
+    text name
+    text description
+    text share_token UK
+    timestamptz created_at
+  }
+  ITEMS {
+    uuid id PK
+    uuid wishlist_id FK
+    text title
+    text description
+    text url
+    text image_url
+    text_array image_urls
+    boolean claimed "confirmed live"
+    timestamptz created_at
+  }
+  WISHLIST_FOLLOWERS {
+    uuid id PK
+    uuid wishlist_id FK
+    uuid user_id FK
+    timestamptz created_at
+  }
+  KV_STORE_A8F4BFAF {
+    text key PK
+    jsonb value "removed after cutover"
+  }
+</pre></figure>
+
+<h3>4.4 Class diagram (Go types in <code>api/</code>)</h3>
+<figure><figcaption>Handlers depend on three small interfaces. Only <code>auth.Service</code> and <code>store.Postgrest</code> know about the Supabase SDK, and <code>apierr</code> carries failures between layers without exposing SDK types. <code>Problem</code> is the RFC 9457 error written for every failure.</figcaption>
+<pre class="mermaid">
+classDiagram
+  class Config {
+    +string SupabaseURL
+    +string SupabaseAnonKey
+    +string Port
+    +Load(env) Config
+  }
+  class Server {
+    +Store Store
+    +TokenVerifier Verifier
+    +Signer Signer
+    +Duration Timeout
+    +Handler() http.Handler
+  }
+  class TokenVerifier {
+    &lt;&lt;interface&gt;&gt;
+    +Verify(ctx, token) Identity
+  }
+  class Signer {
+    &lt;&lt;interface&gt;&gt;
+    +SignUp(ctx, email, password, name) NewUser
+  }
+  class Store {
+    &lt;&lt;interface&gt;&gt;
+    +ListWishlists(ctx, caller) JSON
+    +GetSharedWishlist(ctx, token) JSON
+    +UpdateItem(ctx, caller, wishlistID, itemID, patch) JSON
+    +SetClaimed(ctx, wishlistID, itemID, claimed) JSON
+    +Follow(ctx, caller, wishlistID) error
+  }
+  class Caller {
+    +string ID
+    +string Token
+  }
+  class Identity {
+    +string Subject
+    +string Role
+  }
+  class AuthService {
+    +Verify(ctx, token) Identity
+    +SignUp(ctx, email, password, name) NewUser
+  }
+  class Postgrest {
+    +postgrest.Client db
+  }
+  class SupabaseClient {
+    &lt;&lt;SDK, via supa.New&gt;&gt;
+    retries disabled
+  }
+  class AppError {
+    &lt;&lt;apierr&gt;&gt;
+    UnavailableError
+    RateLimitedError
+    ErrNotFound, ErrForbidden, ErrConflict
+    ErrUnauthorized, ErrInvalid
+  }
+  class Problem {
+    +string Type
+    +string Title
+    +int Status
+    +string Detail
+    +string Instance
+    +int RetryAfter
+    +Write(w)
+  }
+  Server --> Store
+  Server --> TokenVerifier
+  Server --> Signer
+  Server --> Problem
+  AuthService ..|> TokenVerifier
+  AuthService ..|> Signer
+  Postgrest ..|> Store
+  AuthService --> SupabaseClient
+  Postgrest --> SupabaseClient
+  Store --> Caller
+  TokenVerifier --> Identity
+  AuthService ..> AppError
+  Postgrest ..> AppError
+  Server ..> AppError
+  Server --> Config
+</pre></figure>
+
+<h3>4.5 State diagrams</h3>
+<figure><figcaption>Item claim lifecycle (<code>PUT</code> / <code>DELETE .../claim</code>).</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> Available: item created
+  Available --> Claimed: PUT claim
+  Claimed --> Available: DELETE claim
+  Available --> [*]: item deleted
+  Claimed --> [*]: item deleted
+</pre></figure>
+
+<figure><figcaption>Rollout. The Go service is a separate deployment, so the old front-end keeps using the Deno function until the new front-end ships. Rollback redeploys the previous front-end build.</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> OldStack
+  OldStack: Old front-end on the Deno function
+  OldStack --> GoDeployed: deploy Go service, contract suite passes
+  GoDeployed: Go service live, no UI traffic yet
+  GoDeployed --> NewStack: ship new front-end with VITE_API_URL
+  NewStack: New front-end on the Go service
+  NewStack --> OldStack: rollback, redeploy previous front-end build
+  NewStack --> GoOnly: stable period, delete Deno and legacy code
+  GoOnly --> [*]
+</pre></figure>
+
+<h3>4.6 Client error handling (changed UI code)</h3>
+<figure><figcaption>New and changed TypeScript. All 14 API functions move onto one <code>request()</code> helper; components report failures through <code>notifyApiError</code>.</figcaption>
+<pre class="mermaid">
+classDiagram
+  class Error
+  class ApiError {
+    +number status
+    +string title
+    +string detail
+    +string type
+    +string instance
+    +number retryAfterSeconds
+  }
+  class ApiClient {
+    -number notBefore
+    +request(method, path, init) Promise
+    -parseProblem(response) ApiError
+    -parseRetryAfter(body, header) number
+  }
+  class Notifier {
+    +notifyApiError(error, fallback) void
+  }
+  class Components {
+    WishlistView
+    WishlistDashboard
+    App
+    AuthForm
+  }
+  ApiError --|> Error
+  ApiClient ..> ApiError : throws
+  Notifier ..> ApiError : reads
+  Components ..> ApiClient : calls
+  Components ..> Notifier : reports errors
+</pre></figure>
+
+<figure><figcaption>A safe request (GET) during an outage: the client waits the server's interval, then retries.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as User
+  participant C as api.ts request
+  participant A as Go API
+  U->>C: getWishlists()
+  C->>A: GET /wishlists
+  A-->>C: 503 problem+json, Retry-After 2, retry_after 2
+  C->>C: set notBefore = now + 2s
+  Note over C: GET is idempotent and 2s is within the 30s cap
+  C->>C: wait 2s
+  C->>A: GET /wishlists (retry 1)
+  A-->>C: 200 wishlists
+  C-->>U: wishlists
+</pre></figure>
+
+<figure><figcaption>A mutation (POST) during an outage: never auto-retried; the user is told how long to wait and early attempts are blocked.</figcaption>
+<pre class="mermaid">
+sequenceDiagram
+  actor U as User
+  participant C as api.ts request
+  participant A as Go API
+  U->>C: addItem()
+  C->>A: POST /wishlists/id/items
+  A-->>C: 503 problem+json, Retry-After 10
+  C-->>U: ApiError, retryAfterSeconds 10, no retry
+  Note over U: toast shows detail and Try again in 10 seconds
+  U->>C: addItem() again after 3s
+  C-->>U: ApiError, 7s remaining, no network call
+  U->>C: addItem() again after 10s
+  C->>A: POST /wishlists/id/items
+  A-->>C: 200 item
+  C-->>U: item
+</pre></figure>
+
+<figure><figcaption>Client cooldown state. Interval above 30 seconds is surfaced to the user without waiting or retrying.</figcaption>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> Ready
+  Ready --> CoolingDown: 429 or 503 with interval
+  CoolingDown: GET and DELETE wait, POST and PATCH fail fast
+  CoolingDown --> CoolingDown: longer interval received
+  CoolingDown --> Ready: interval elapsed
+</pre></figure>
+</section>
+
+<section id="reqs">
+<h2>5. Requirements: <code>wishlist-api</code> (ADDED)</h2>
+<p class="meta">Purpose: Defines the HTTP API the Wishlist front-end uses to manage wishlists, items, claims and follows, using standard HTTP methods, status codes and error formats, independent of the language or host that implements it. Generated from <code>specs/wishlist-api/spec.md</code> (20 requirements).</p>
+<table>
+<tr><th>Requirement</th><th>Description (normative text)</th><th>Scenarios</th></tr>
+<tr><td>Request authentication</td><td>The API SHALL identify the caller from a Supabase-issued bearer token in the <code>Authorization</code> header and SHALL reject requests to a protected route that carry no valid token with 401. Reading a wishlist by share token and claiming or releasing an item SHALL NOT require a user token.</td><td>Missing token on a protected route; Expired or forged token; Public routes need no token</td></tr>
+<tr><td>Ownership is enforced by the data layer</td><td>Mutations of a wishlist or its items, other than claiming, SHALL succeed only for the wishlist's owner, enforced by the database's row-level security rather than by API code alone.</td><td>Non-owner edits a wishlist</td></tr>
+<tr><td>Sign up</td><td><code>POST /signup</code> SHALL create a Supabase Auth user from <code>email</code>, <code>password</code> and optional <code>name</code>, storing <code>name</code> as the full name, and respond 201 with only the new user's <code>id</code> and <code>email</code>. It SHALL NOT return a session or token.</td><td>Successful sign up; Email already registered; Invalid sign-up input</td></tr>
+<tr><td>List the caller's wishlists</td><td><code>GET /wishlists</code> SHALL return <code>{ "wishlists": [...], "following": [...] }</code> where <code>wishlists</code> are the caller's own wishlists, newest first, and <code>following</code> are the wishlists the caller follows, each with its <code>items</code>.</td><td>User with owned and followed wishlists; New user</td></tr>
+<tr><td>Create a wishlist</td><td><code>POST /wishlists</code> SHALL create a wishlist owned by the caller from <code>name</code> and optional <code>description</code>, generate a unique <code>share_token</code>, and respond 201 with a <code>Location</code> header for the new wishlist and the wishlist, including an empty <code>items</code> array, as the body.</td><td>Create succeeds</td></tr>
+<tr><td>Read a wishlist</td><td><code>GET /wishlists/{id}</code> and <code>GET /wishlists/shared/{token}</code> SHALL return the wishlist with its items. An id or token that does not match a wishlist, including a malformed id, SHALL yield 404.</td><td>Read by share token; Unknown or malformed id</td></tr>
+<tr><td>Update a wishlist</td><td><code>PATCH /wishlists/{id}</code> SHALL change only the supplied <code>name</code> and <code>description</code> and respond 200 with the updated wishlist. A body with no recognised field, or with any other field such as <code>id</code>, <code>user_id</code> or <code>share_token</code>, SHALL be rejected with 422 and change nothing.</td><td>Owner renames; Read-only field supplied</td></tr>
+<tr><td>Delete a wishlist</td><td><code>DELETE /wishlists/{id}</code> SHALL delete the wishlist and its items and respond 204 with no body; a later request for it SHALL yield 404.</td><td>Owner deletes</td></tr>
+<tr><td>Add an item</td><td><code>POST /wishlists/{id}/items</code> SHALL create an item from <code>url</code>, <code>description</code>, <code>title</code> (default <code>New Item</code>), <code>image_url</code> and <code>image_urls</code>, and respond 201 with a <code>Location</code> header and the item. Field names SHALL match those in responses.</td><td>Title defaulting; Image fields persisted</td></tr>
+<tr><td>Update an item</td><td><code>PATCH /wishlists/{id}/items/{itemId}</code> SHALL change only the supplied fields among <code>title</code>, <code>url</code>, <code>description</code>, <code>image_url</code> and <code>image_urls</code> and respond 200 with the item. Selecting an item's image is done with this route. Any other field SHALL be rejected with 422.</td><td>Partial update; Select an image</td></tr>
+<tr><td>Delete an item</td><td><code>DELETE /wishlists/{id}/items/{itemId}</code> SHALL delete the item and respond 204 with no body.</td><td>Owner deletes an item</td></tr>
+<tr><td>Items belong to their wishlist</td><td>Every item route SHALL act only on an item that belongs to the wishlist named in the path; otherwise it SHALL respond 404 and change nothing.</td><td>Mismatched wishlist id</td></tr>
+<tr><td>Claim an item</td><td><code>PUT /wishlists/{id}/items/{itemId}/claim</code> SHALL mark the item claimed and <code>DELETE</code> on the same URL SHALL release it, each responding 200 with the item and changing only <code>claimed</code>. Both SHALL be idempotent and SHALL NOT require a user token. Any request body SHALL be ignored.</td><td>Visitor claims an item; Visitor releases a claim; Repeating a claim; Claim cannot change other fields</td></tr>
+<tr><td>Follow and unfollow a wishlist</td><td><code>PUT /wishlists/{id}/follow</code> SHALL make the caller a follower and <code>DELETE</code> SHALL remove that follow, each idempotent and responding 204; <code>GET</code> SHALL return <code>{ "is_following": boolean }</code>. A user SHALL never have more than one follow per wishlist.</td><td>Follow then status; Following twice; Unfollowing when not following</td></tr>
+<tr><td>Methods are used and enforced correctly</td><td>A request to a known path with an unsupported method SHALL receive 405 with an <code>Allow</code> header listing the supported methods, and a request to an unknown path SHALL receive 404.</td><td>Wrong verb; Unknown route</td></tr>
+<tr><td>Request validation</td><td>A request body that is not valid JSON SHALL yield 400, a body sent with a media type other than <code>application/json</code> SHALL yield 415, and a body with a missing or invalid field SHALL yield 422 with a <code>detail</code> naming the field.</td><td>Malformed JSON; Wrong media type; Missing required field</td></tr>
+<tr><td>Item URLs are web URLs <strong>(new, from the security scan)</strong></td><td><code>url</code>, <code>image_url</code> and every <code>image_urls</code> entry SHALL be absolute <code>http</code>/<code>https</code> URLs with a host, or empty/null to clear. Anything else (<code>javascript:</code>, <code>data:</code>, <code>vbscript:</code>, <code>file:</code>, relative or scheme-relative, surrounding whitespace) SHALL yield 422 on create and update and store nothing. Item links are shown to every visitor of a shared wishlist.</td><td>Script URL on create; script URL on update</td></tr>
+<tr><td>Success response conventions</td><td>Successful responses with a body SHALL use <code>Content-Type: application/json</code>, 204 responses SHALL have no body, every non-preflight response SHALL carry <code>Cache-Control: no-store</code>, and every response SHALL carry <code>X-Content-Type-Options: nosniff</code>.</td><td>Cache and sniffing headers</td></tr>
+<tr><td>Logs never contain capabilities <strong>(new)</strong></td><td>The request log SHALL record the matched route template (e.g. <code>/wishlists/shared/{token}</code>), never the raw path, and <code>unmatched</code> for paths matching no route. A share token is a bearer capability.</td><td>Share-link read is logged without its token</td></tr>
+<tr><td>Errors use RFC 9457 problem details</td><td>Every error response SHALL have media type <code>application/problem+json</code> and a body that is an RFC 9457 problem details object with <code>type</code>, <code>title</code>, <code>status</code> (equal to the HTTP status), <code>detail</code> and <code>instance</code>. The body SHALL NOT contain raw database, Supabase or stack-trace text.</td><td>Missing token; Internal failure is not leaked</td></tr>
+<tr><td>Temporary failures carry a retry interval</td><td>When a request fails for a temporary reason, the API SHALL respond 503 (dependency unavailable) or 429 (rate limited) with a <code>Retry-After</code> header in whole seconds and a <code>retry_after</code> member of the same integer value in the problem details body.</td><td>Database unreachable; Sign-up rate limited upstream</td></tr>
+<tr><td>CORS conventions</td><td>Every response SHALL carry CORS headers permitting the methods <code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code> and <code>OPTIONS</code> and the request headers <code>authorization</code>, <code>x-client-info</code>, <code>apikey</code> and <code>content-type</code>, SHALL expose <code>Retry-After</code>, and <code>OPTIONS</code> requests SHALL succeed without authentication.</td><td>Preflight for a mutating method; Retry-After readable by the browser</td></tr>
+</table>
+<h2>5b. Requirements: <code>client-error-handling</code> (ADDED, new capability)</h2>
+<p class="meta">Purpose: Defines how the web front-end interprets API errors, honors server-provided retry intervals, and tells the user what happened, so temporary outages are handled politely instead of failing with a fixed message. Generated from <code>specs/client-error-handling/spec.md</code> (5 requirements).</p>
+<table>
+<tr><th>Requirement</th><th>Description (normative text)</th><th>Scenarios</th></tr>
+<tr><td>Client understands problem details</td><td>For any non-2xx API response the client SHALL raise an error exposing the problem's <code>status</code>, <code>title</code>, <code>detail</code>, <code>type</code>, <code>instance</code> and retry interval, and SHALL use <code>detail</code> (falling back to <code>title</code>) as the error message. It SHALL also cope with a non-JSON error body, such as an HTML 502 from a proxy, and with 204 responses that have no body.</td><td>Problem details body; No-content success; Non-JSON body</td></tr>
+<tr><td>Client honors the retry interval</td><td>When an error carries a retry interval, read from the <code>retry_after</code> body member or else the <code>Retry-After</code> header (seconds or HTTP-date), the client SHALL NOT send any API request until that interval has elapsed. It SHALL automatically retry idempotent requests (GET, PUT, DELETE) after the interval, at most twice and only when the interval is 30 seconds or less, and SHALL NOT automatically retry other requests.</td><td>Safe request retried after the interval; Interval too long to wait; Idempotent write retried; Non-idempotent request is not retried; Cooldown blocks early requests; HTTP-date interval</td></tr>
+<tr><td>User is told the reason and the wait</td><td>When an API action fails, the UI SHALL show the problem's <code>detail</code> and, if a retry interval is known, the text "Try again in N seconds", instead of a fixed generic message.</td><td>Add item during an outage; Non-API error</td></tr>
+<tr><td>Client uses the API's standard methods and field names</td><td>The client SHALL claim an item with <code>PUT</code> and release it with <code>DELETE</code> on the item's <code>/claim</code> URL, follow a wishlist with <code>PUT</code> and unfollow with <code>DELETE</code> on its <code>/follow</code> URL, select an item's image with <code>PATCH</code> of <code>image_url</code> on the item, and send and read item images only as <code>image_url</code> and <code>image_urls</code>.</td><td>Claim and release; Follow; Item image fields</td></tr>
+<tr><td>API base URL is configured explicitly</td><td>The client SHALL take the API base URL from the <code>VITE_API_URL</code> build setting, defaulting to <code>http://127.0.0.1:8080</code> only when running on localhost, and SHALL NOT fall back to the legacy Supabase Edge Function URL.</td><td>Production build</td></tr>
+</table>
+</section>
+
+<section id="design">
+<h2>6. Design decisions</h2>
+<table>
+<tr><th>Decision</th><th>Why</th><th>Alternatives considered</th></tr>
+<tr><td>One Cloud Run <em>service</em></td><td>The routes fit a single service; matches existing Cloud Run use; scales to zero.</td><td>Cloud Run function with an internal router (no benefit)</td></tr>
+<tr><td>Go <code>net/http</code> with a small hand-written route matcher</td><td><code>ServeMux</code> cannot register <code>/wishlists/shared/{token}</code> beside <code>/wishlists/{id}/items</code>; the matcher also gives 405 with <code>Allow</code> directly.</td><td>chi, gin (unneeded)</td></tr>
+<tr><td>Official Supabase Go SDK; the service holds only the URL and anon key</td><td>Maintainer direction. Queries go through PostgREST with the caller's token, so RLS stays the single source of authorization truth and no database credential, JWT secret or secret key exists in this service. Adapters (<code>auth</code>, <code>store</code>, <code>supa</code>) confine the SDK; <code>apierr</code> translates its errors.</td><td><code>pgx</code> with <code>SET LOCAL ROLE</code> (built and verified first, then replaced: needs database password, JWT secret, pooler); privileged role with checks in Go (can drift from RLS)</td></tr>
+<tr><td>No multi-statement transactions; one statement or database function per operation</td><td>Consequence of using PostgREST. A write matching no row is explained by one extra read (visible means RLS refused: 403; invisible: 404). Integrity rests on constraints and RLS.</td><td>Direct SQL (rejected with the SDK decision)</td></tr>
+<tr><td>Token verification with the SDK (<code>GetClaims</code>), failing closed</td><td>Asymmetric tokens are checked locally against cached JWKS (works while Auth is down); legacy-secret tokens, which production uses today, are checked by the Auth server at one extra round trip per request. Unreachable verification is 503, never accepted.</td><td>Hand-rolled JWT checking with the shared secret (needs the secret in this service)</td></tr>
+<tr><td>SDK automatic retries turned off; 10 s request cap</td><td>The SDK retries GETs on 503 with 1, 2 and 4 s backoff, which stacked on the client's own policy and held a read for 15 s in a test. Failures are reported once; the client decides using <code>Retry-After</code>. A hung dependency becomes a 503 after 10 s.</td><td>Keep SDK retries (hidden, stacking delays)</td></tr>
+<tr><td>Sign-up through the SDK Auth client, returning only <code>id</code> and <code>email</code></td><td>No reimplemented auth, and no session or token passes through our API; the browser signs in with Supabase.</td><td>Native Go auth (out of scope); returning the full Supabase payload</td></tr>
+<tr><td>RFC 9457 problem details, accurate status codes</td><td>Standard error format; makes the existing <code>status === 401</code> branch reachable; <code>instance</code> is a request id that also appears in the server log; raw DB messages stop leaking.</td><td>Keep <code>{ "error" }</code> and 400 for everything</td></tr>
+<tr><td>Retry interval as <code>Retry-After</code> plus body <code>retry_after</code></td><td>RFC 9457 has no retry member; HTTP's header is the standard. The body copy means the UI still works if CORS does not expose the header; CORS exposes it too. Client prefers body, falls back to header (seconds or HTTP-date).</td><td>Header only (silently breaks without the CORS expose line)</td></tr>
+<tr><td>Single client <code>request()</code> helper and <code>ApiError</code></td><td>Replaces 14 copies of fetch, parse and throw; <code>ApiError</code> extends <code>Error</code> so existing <code>catch</code> blocks keep working.</td><td>Handle errors per function or per component</td></tr>
+<tr><td>Auto-retry only GET/DELETE, global cooldown</td><td>A retried POST or PATCH could duplicate or overwrite; a cooldown stops the UI hammering a struggling service.</td><td>Retry everything; no cooldown</td></tr>
+<tr><td><code>notifyApiError</code> toast helper</td><td>One place formats detail plus "Try again in N seconds"; call sites keep their old string as the fallback.</td><td>Per-component messages</td></tr>
+<tr><td>Claim via new <code>claim_item</code> function</td><td><code>SECURITY DEFINER</code> function that updates only <code>items.claimed</code>, executable by <code>anon</code>; production has no <code>purchased</code> columns and owner-only RLS.</td><td>Loosening <code>items</code> updates (lets anyone edit items)</td></tr>
+<tr><td>Go service in <code>us-west2</code></td><td>Nearest Cloud Run region to Supabase (N. California); reuses <code>GCP_PROJECT_ID</code> / <code>GCP_REGION</code>.</td><td><code>us-west1</code> (measure in task 4.2); <code>us-central1</code> (farther from the database)</td></tr>
+<tr><td>Correct HTTP semantics over Deno parity</td><td>Maintainer direction. 201/204 status codes, <code>PUT</code>/<code>DELETE</code> for claim and follow (idempotent, so the client can retry them), field whitelists on <code>PATCH</code>, items scoped to their wishlist, 405 with <code>Allow</code>, one set of field names, <code>no-store</code> caching, full CORS methods. See the corrections table.</td><td>Keep Deno's shapes (rejected); <code>POST .../follow</code> returning 201/409 (rejected: not idempotent)</td></tr>
+<tr><td>Security hardening from the pre-merge scan</td><td>Only http(s) item URLs are stored (422 otherwise) and the page refuses to render any other link, since rows can also be written straight to Supabase; every response has <code>nosniff</code>; logs hold the route template, not the raw path (share tokens are bearer capabilities).</td><td>Validate only in the UI (bypassed by direct writes); log raw paths (leaks share links to log readers)</td></tr>
+<tr><td><code>VITE_API_URL</code>, no fallback</td><td>Old and new stacks are separate deployments; a fallback to the Deno URL would call routes that no longer match.</td><td>Fallback URL for instant rollback (rejected: rollback is redeploying the previous front-end)</td></tr>
+<tr><td>Contract suite first (TDD)</td><td>Defines the corrected contract before the Go service exists; run against the service locally and in Cloud Run.</td><td>Unit tests only; running it against the Deno function (no longer matches the contract)</td></tr>
+</table>
+</section>
+
+<section id="risks">
+<h2>7. Risks, migration and rollback</h2>
+<table>
+<tr><th>Risk</th><th>Mitigation</th></tr>
+<tr><td>Production schema differs slightly from <code>supabase/migrations/</code></td><td>Verified: only <code>uuid</code> defaults and the missing <code>claim_item</code> differ; reconciling migration in task 1.2</td></tr>
+<tr><td>The SDK is alpha (<code>v0.1.0-alpha</code>); its API may change</td><td>Versions pinned; use confined to three adapter packages with in-process fakes, so an upgrade fails a test, not production</td></tr>
+<tr><td>Legacy-secret tokens cost one Auth round trip per request in production</td><td>Not yet measured (task 4.2); moving the Supabase project to asymmetric signing keys makes verification local with no code change</td></tr>
+<tr><td>New operational surface (one Cloud Run service)</td><td>No secrets to manage; reuse Cloud Run tooling; documented in the setup skill and <code>api/README.md</code></td></tr>
+<tr><td>Latency to Supabase</td><td>Deploy to <code>us-west2</code>; measure against <code>us-west1</code></td></tr>
+<tr><td>No rate limiting in the Go service; sign-up reaches Supabase Auth from one egress address, so its per-IP sign-up limit is shared by all users</td><td>Accepted and flagged: add per-client limits (Cloud Armor or in-service) before wide release; clients already honor <code>Retry-After</code></td></tr>
+<tr><td>Legacy <code>make-server-a8f4bfaf</code> and <code>server</code> Edge Functions stay live and internet-reachable until task 5.2; the legacy one holds the service-role key (bypasses RLS)</td><td>Delete as soon as the new front-end is live; it never calls them</td></tr>
+<tr><td>Retry logic could hammer the service or double-submit</td><td>Only idempotent requests auto-retry, capped at 2 retries and 30 s, plus a global cooldown; fake-timer unit tests</td></tr>
+<tr><td><code>Retry-After</code> unreadable cross-origin</td><td>CORS exposes it and the same value is in the body</td></tr>
+<tr><td>Problem <code>type</code> URIs are not dereferenceable at first</td><td>Acceptable under RFC 9457; optional docs page per type later</td></tr>
+<tr><td>Breaking API change</td><td>Separate deployments: the old front-end keeps using the Deno function; the new front-end only talks to Go; rollback is redeploying the previous front-end build</td></tr>
+<tr><td>Claim is broken in production today (missing columns, owner-only RLS)</td><td>Fixed by <code>claim_item</code>; the contract suite must not assert the old claim behavior</td></tr>
+</table>
+<h3>Migration plan</h3>
+<ol>
+  <li>Reconcile schema (migration <code>20261130000000_claim_item_and_uuid_defaults.sql</code>) and write the contract suite.</li>
+  <li>Implement the Go service until the suite passes; deploy it to Cloud Run with no traffic from the current UI.</li>
+  <li>Run the contract suite against the deployed service.</li>
+  <li>Build and ship the new front-end with <code>VITE_API_URL</code> pointing at Cloud Run. The old build keeps using the untouched Deno function.</li>
+  <li><strong>Roll back</strong> by redeploying the previous front-end build; the Deno function stays up until the cleanup.</li>
+  <li>After a stable period delete the Deno function, the deployed legacy <code>make-server-a8f4bfaf</code>, the legacy Hono/KV code and the <code>kv_store</code> table.</li>
+</ol>
+</section>
+
+<section id="tasks">
+<h2>8. Tasks (18 of 21 complete)</h2>
+<div class="card"><h3>1. Establish the contract</h3><ul>
+<li>&#9745; 1.1 Dump the live Supabase schema and RLS policies; confirm items use <code>claimed</code> (not <code>purchased</code>) and record differences from <code>supabase/migrations/</code>. Done 2026-11-29 via <code>supabase db dump --linked</code>: items has only <code>claimed</code>; the <code>items</code> UPDATE policy is owner-only; the deployed <code>server</code> function matches the repo; findings are recorded in design.md and proposal.md.</li>
+<li>&#9745; 1.2 Add a reconciling migration: the <code>claim_item</code> function (changes only <code>claimed</code>, executable by <code>anon</code>) and the <code>uuid</code> default alignment; verify <code>supabase db reset</code> reproduces the live schema and a non-owner can change only <code>claimed</code>. Done 2026-11-30 against an isolated local Supabase: a clean database built from <code>supabase/migrations/</code> matches a fresh production dump in 102 identical statements, differing only by the new <code>claim_item</code> function and 8 duplicate indexes that exist only in production on the legacy <code>kv_store</code> table; as <code>anon</code>, <code>claim_item</code> claims and releases an item on a shared wishlist, returns nothing for an unshared wishlist or unknown id, and direct <code>UPDATE</code> of <code>items</code> changes 0 rows.</li>
+<li>&#9745; 1.3 Write the HTTP contract suite (<code>api/contract/</code>) for every scenario in <code>specs/wishlist-api/spec.md</code>, runnable against <code>BASE_URL</code> (the Go service); verify it compiles, skips cleanly when unconfigured, and fails against an unimplemented server. It targets the corrected contract, not the Deno function's behavior. Done: <code>api/contract/</code> compiles, <code>go vet</code> is clean, it skips with a message when unconfigured, and it fails with clear status messages against a server that does not implement the contract. That it passes against a correct server is proven by task 3.4.</li>
+<li>&#9745; 1.4 Document in the setup skill how to run the contract suite locally and verify the commands run as written. Done: <code>.agents/skills/setup/SKILL.md</code> and <code>api/README.md</code> document <code>supabase start</code>, running the API, the Go and store tests and <code>api/scripts/contract.sh</code>; the contract script and the <code>go run</code> command were run as written against a local Supabase.</li>
+</ul></div>
+<div class="card"><h3>2. Go service skeleton</h3><ul>
+<li>&#9745; 2.1 Create <code>api/</code> Go module, <code>cmd/server/main.go</code> with <code>/healthz</code>, config loading from env and graceful shutdown; verify <code>go build ./...</code> and <code>go test ./...</code> pass. Done: <code>go build ./...</code>, <code>go vet ./...</code> and <code>go test ./...</code> pass; <code>/healthz</code> answers 200; the process logs "shutting down" and exits on SIGTERM.</li>
+<li>&#9745; 2.2 Add JWT verification middleware and CORS/error helpers with unit tests. Done: <code>internal/auth</code> verifies through the SDK (<code>GetClaims</code>; unit tested against an in-process Auth fake for valid, expired, forged, anon-key and outage cases, failing closed with 503), <code>internal/problem</code>, CORS and request-id middleware.</li>
+<li>&#9745; 2.3 Query the database as the caller so RLS applies (the SDK's PostgREST client with the caller's token attached). Done: unit tests assert the token and filters on every request, and that share-link reads and claims carry no user token; the contract suite proves against real Postgres that a non-owner update is refused (403).</li>
+</ul></div>
+<div class="card"><h3>3. Routes</h3><ul>
+<li>&#9745; 3.1 Implement wishlist routes (list, create 201, read, read by token, update with field whitelist, delete 204), request validation (400/415/422) and 405 with <code>Allow</code>, and verify the corresponding contract scenarios pass. Done: contract scenarios pass.</li>
+<li>&#9745; 3.2 Implement item routes (add 201, update, delete 204, claim via PUT/DELETE through <code>claim_item</code>) scoped to the wishlist in the path, and verify the contract scenarios pass. Done: contract scenarios pass; item routes verified against the wishlist in the path.</li>
+<li>&#9745; 3.3 Implement follow (PUT/DELETE/GET) and the sign-up proxy (201/409/422/429) and verify the contract scenarios pass. Done: contract scenarios pass.</li>
+<li>&#9745; 3.4 Run the whole contract suite against the Go service and verify zero failures. Done: the whole contract suite (22 tests) passes against the Go service run natively, via <code>go run</code>, via <code>api/scripts/contract.sh</code>, and as the built container image.</li>
+</ul></div>
+<div class="card"><h3>4. Deployment and front-end</h3><ul>
+<li>&#9745; 4.1 Add <code>api/Dockerfile</code> (multi-stage, distroless or alpine, listens on <code>$PORT</code>) and verify <code>docker build</code> plus a local run answers <code>/healthz</code>. Done: the image builds (20 MB, distroless, non-root) and answers <code>/healthz</code>; the full contract suite passes against the running container.</li>
+<li>&#9744; 4.2 Add a Cloud Run deploy script that sets only <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code>; verify a deployed revision passes the contract suite and measure the Auth round trip for legacy-secret tokens. <strong>Status: <code>api/deploy-cloud-run.sh</code> is written and syntax-checked but NOT run; there are no secrets to create. Nothing is deployed.</strong></li>
+<li>&#9745; 4.3 Make <code>API_BASE_URL</code> in <code>src/utils/api.ts</code> come from <code>VITE_API_URL</code> (default <code>http://127.0.0.1:8080</code> on localhost only, no fallback to the legacy Edge Function URL); pass it as a Docker build arg; update <code>.env.example</code>, <code>docker-compose.yml</code> and <code>api.test.ts</code>, and verify <code>pnpm test</code> passes. Done by the front-end work: <code>pnpm test</code> passes (60 tests).</li>
+<li>&#9745; 4.4 Update <code>.agents/prepare</code> and <code>.agents/skills/setup/SKILL.md</code> for the Go toolchain and new commands; verify a fresh checkout runs <code>.agents/prepare</code> cleanly. Done: <code>.agents/prepare</code> downloads the Go modules when Go is present and prints a note when not; the skill covers the Go workflow.</li>
+<li>&#9745; 4.5 Add a shared <code>request()</code> helper and <code>ApiError</code> to <code>src/utils/api.ts</code> and move all API functions onto it and adopt the corrected contract (PUT/DELETE claim, PUT/DELETE follow, 204 handling, <code>image_url</code> fields, delete the unused <code>updateItemImage</code>); write the tests first with fake timers and verify: problem details parsed, non-JSON bodies and 204 tolerated, header and body retry values (seconds and HTTP-date) parsed, GET/PUT/DELETE auto-retried after the interval, interval above 30 s not waited for, POST/PATCH never auto-retried, no request sent before the cooldown ends. Done: 28 new tests (33 to 60 overall), including every client-error-handling scenario with fake timers.</li>
+<li>&#9745; 4.6 Add <code>notifyApiError</code> and switch every <code>toast.error("Failed to ...")</code> and API <code>catch</code> in <code>WishlistView.tsx</code>, <code>WishlistDashboard.tsx</code>, <code>App.tsx</code> and <code>AuthForm.tsx</code> to it; verify with component tests that a 503 with <code>Retry-After: 10</code> shows the problem detail and "Try again in 10 seconds". Done: component tests show the problem detail and "Try again in 10 seconds". The <code>catch</code> blocks in <code>WishlistDashboard.tsx</code> and <code>App.tsx</code> were left alone because they show no user-facing message today; only the 401 check changed.</li>
+<li>&#9745; 4.7 Add contract tests that every non-2xx Go response is <code>application/problem+json</code> with matching <code>status</code> and <code>instance</code>, that 429/503 carry <code>Retry-After</code> and <code>retry_after</code>, and that a browser-style CORS request can read <code>Retry-After</code>; verify they pass against the Go service. Done, with one deliberate difference: the contract suite checks problem+json, status/body agreement, <code>instance</code>, no leaked internals, 405/415/422 and CORS (including <code>Retry-After</code> exposure). It cannot induce an outage, so the 429/503 retry fields are verified by <code>httpapi</code> unit tests and by <code>internal/store</code> and <code>internal/httpapi</code> tests (an unreachable or silent dependency becomes a retryable 503), plus manual runs with the local containers stopped, instead of the contract suite.</li>
+<li>&#9745; 4.8 Run a security scan before merge (govulncheck, gosec, staticcheck, Trivy on the image and filesystem, <code>pnpm audit</code>, manual review). Done: no vulnerable Go dependencies or image packages. Fixed, each with a failing test first: unvalidated item-URL schemes (a stored <code>javascript:</code> link), share tokens in logs, missing <code>nosniff</code>. Open items are in the risks and the PR: no rate limiting, the live legacy functions, the hardcoded RapidAPI key, the root front-end Dockerfile running as root, dev-tooling advisories.</li>
+</ul></div>
+<div class="card"><h3>5. Cutover and cleanup</h3><ul>
+<li>&#9744; 5.1 Point production front-end at the Go service and verify sign-up, login, create/edit/delete wishlist, add/claim/delete item, image select and follow/unfollow end to end (manual or Playwright).</li>
+<li>&#9744; 5.2 After a stable period, delete the deployed <code>server</code> and <code>make-server-a8f4bfaf</code> Edge Functions (<code>supabase functions delete</code>), <code>supabase/functions/server/</code>, <code>supabase/functions/_shared/</code>, <code>src/supabase/functions/server/</code> and the <code>kv_store_a8f4bfaf</code> table; verify <code>pnpm typecheck</code> no longer reports <code>Deno</code> errors and <code>pnpm test</code> passes.</li>
+</ul></div>
+<p class="meta">Generated from <code>tasks.md</code>. Follow-ups: separate changes for the public-read RLS policy and server-side OG fetching (including rotating the exposed RapidAPI key).</p>
+</section>
+
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  // Keep each diagram's source readable offline: copy it into a <details> block before rendering.
+  document.querySelectorAll('pre.mermaid').forEach(el => {
+    const d = document.createElement('details');
+    const s = document.createElement('summary'); s.textContent = 'Diagram source';
+    const pre = document.createElement('pre'); pre.textContent = el.textContent.trim();
+    d.append(s, pre); el.after(d);
+  });
+  const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', securityLevel: 'strict' });
+  mermaid.run({ querySelector: 'pre.mermaid' }).catch(e => { console.error('mermaid', e); document.title = 'MERMAID ERROR'; });
+</script>
+</body>
+</html>

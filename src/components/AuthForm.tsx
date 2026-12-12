@@ -5,7 +5,8 @@ import { Label } from './ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { createClient } from '../utils/supabase-client';
-import { signUp } from '../utils/api';
+import { ApiError, signUp } from '../utils/api';
+import { notifyApiError } from '../utils/notifyApiError';
 import { PASSWORD_RESET_REDIRECT_URL } from '../config/auth';
 
 interface AuthFormProps {
@@ -75,7 +76,11 @@ export function AuthForm({ onAuthSuccess }: AuthFormProps) {
       }
     } catch (err: any) {
       console.error('Sign up error:', err);
-      setError(err.message || 'Failed to sign up');
+      if (err instanceof ApiError) {
+        notifyApiError(err, 'Failed to sign up');
+      } else {
+        setError(err.message || 'Failed to sign up');
+      }
     } finally {
       setIsLoading(false);
     }

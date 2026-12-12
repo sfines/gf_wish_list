@@ -1,4 +1,14 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+
+/* Tailwind otherwise scans every file under the project root, including tests,
+   docs and specs, and turns any class-looking text in them (for example a test
+   comment that sketches an arbitrary-variant class with "..." in it) into CSS,
+   which produced invalid rules. Scan only the code that actually renders UI. */
+@source "../index.html";
+@source "../src";
+@source not "../src/**/*.test.{ts,tsx}";
+@source not "../src/test";
+@source not "../src/supabase";
 @custom-variant dark (&:is(.dark *));
 
 :root {

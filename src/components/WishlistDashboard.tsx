@@ -19,7 +19,7 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { Plus, Gift, LogOut, ExternalLink, Heart } from "lucide-react";
-import { createWishlist, getWishlists, getWishlist } from "../utils/api";
+import { ApiError, createWishlist, getWishlists, getWishlist } from "../utils/api";
 import { createClient } from "../utils/supabase-client";
 import { WishlistView } from "./WishlistView";
 
@@ -74,7 +74,7 @@ export function WishlistDashboard({
       setFollowingWishlists(data.following || []);
     } catch (error: any) {
       console.error("Error loading wishlists:", error);
-      if (error.message === "Unauthorized") {
+      if (error instanceof ApiError && error.status === 401) {
         handleLogout();
       }
     } finally {

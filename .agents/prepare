@@ -3,11 +3,13 @@
 # It is also safe to re-run by hand (`.agents/prepare`) to refresh a checkout.
 #
 # What it does:
-#   1. Checks for Node.js >= 20 (matches the Dockerfile's node:20 build image).
+#   1. Checks for a supported Node.js (see "engines" in package.json; the
+#      Dockerfile builds on node:24).
 #   2. Makes sure pnpm is available (via corepack if it is not on PATH).
 #   3. Installs dependencies from pnpm-lock.yaml without modifying it.
 #   4. Creates a git-ignored .env.local for local development if missing.
-#   5. Optionally installs Playwright's Chromium (SETUP_PLAYWRIGHT=1).
+#   5. Downloads the Go modules for api/ if Go is installed (a note if not).
+#   6. Optionally installs Playwright's Chromium and Firefox (SETUP_PLAYWRIGHT=1).
 #
 # It never writes secrets: the Supabase project id and anon key are committed in
 # src/utils/supabase/info.tsx, and the only env var the app reads is VITE_APP_URL.
@@ -19,9 +21,14 @@ log() { printf '[prepare] %s\n' "$*"; }
 die() { printf '[prepare] error: %s\n' "$*" >&2; exit 1; }
 
 # --- Node.js ---------------------------------------------------------------
-command -v node >/dev/null 2>&1 || die "node not found. Install Node.js >= 20 (https://nodejs.org)."
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$node_major" -ge 20 ] || die "Node.js >= 20 required, found $(node -v)."
+command -v node >/dev/null 2>&1 || die "node not found. Install Node.js 24 LTS (https://nodejs.org)."
+# Keep in step with "engines" in package.json (the strictest requirement is jsdom's).
+node -e '
+const [major, minor, patch] = process.versions.node.split(".").map(Number);
+const ok = major >= 26 || (major === 24 && minor >= 15) ||
+  (major === 22 && (minor > 22 || (minor === 22 && patch >= 2)));
+process.exit(ok ? 0 : 1);
+' || die "Node.js 22.22.2+, 24.15+ or 26+ required (24 LTS recommended), found $(node -v)."
 
 # --- pnpm ------------------------------------------------------------------
 # The project mandates pnpm (see pnpm-lock.yaml and .agent/rules/instructions.md).
@@ -35,7 +42,6 @@ log "node $(node -v), pnpm $(pnpm -v)"
 
 # --- Dependencies ----------------------------------------------------------
 # --frozen-lockfile mirrors the Dockerfile and fails rather than rewriting the lockfile.
-# .npmrc points the @jsr scope at https://npm.jsr.io, so network access to it is required.
 log "installing dependencies"
 pnpm install --frozen-lockfile
 
@@ -52,13 +58,23 @@ else
   log ".env.local already exists; leaving it alone"
 fi
 
+# --- Go API (optional) -----------------------------------------------------
+# The backend in api/ is Go. Front-end-only work does not need it, so a missing
+# toolchain is a note, not a failure.
+if command -v go >/dev/null 2>&1; then
+  log "downloading Go modules for api/ ($(go version | awk '{print $3}'))"
+  (cd api && go mod download)
+else
+  log "note: Go not found; install Go >= 1.26 (https://go.dev/dl) to build or test the API in api/"
+fi
+
 # --- Playwright (opt-in) ---------------------------------------------------
 # The e2e suite (tests/*.spec.ts) needs a browser download and a running app at
 # BASE_URL (default http://localhost:8092, i.e. `docker compose up`), so it is
 # not installed by default.
 if [ "${SETUP_PLAYWRIGHT:-0}" = "1" ]; then
-  log "installing Playwright chromium"
-  pnpm exec playwright install chromium
+  log "installing Playwright chromium and firefox"
+  pnpm exec playwright install chromium firefox
 fi
 
 log "done"

@@ -1,44 +1,5 @@
 import { test, expect, Page } from "@playwright/test";
-
-const createTestUser = () => {
-  const seq = Date.now() + Math.floor(Math.random() * 1000);
-  return {
-    email: `testuser${seq}@test.goodandfine.com`,
-    password: "test1234",
-    name: `Test User ${seq}`,
-  };
-};
-
-async function signUp(page: Page) {
-  const user = createTestUser();
-  await page.goto("/");
-  await page.getByRole("tab", { name: "Sign Up" }).click();
-  await page.getByLabel("Name").fill(user.name);
-  await page.getByLabel("Email").fill(user.email);
-  await page.getByLabel("Password").fill(user.password);
-  await page.getByRole("button", { name: "Sign Up" }).click();
-  await expect(page.getByText(`Welcome, ${user.name}`)).toBeVisible({
-    timeout: 10000,
-  });
-  return user;
-}
-
-async function signUpAndCreateWishlist(page: Page) {
-  const user = await signUp(page);
-
-  // Create wishlist
-  const wishlistName = `Wishlist ${Date.now()}`;
-  await page.getByRole("button", { name: "Create New Wishlist" }).click();
-  await page.getByLabel("Name").fill(wishlistName);
-  await page.getByRole("button", { name: "Create Wishlist" }).click();
-
-  await expect(page.getByText(wishlistName)).toBeVisible();
-
-  // Enter wishlist
-  await page.getByText(wishlistName).click();
-
-  return { user, wishlistName };
-}
+import { signUp, signUpAndCreateWishlist, stubThirdParties } from "./helpers";
 
 async function addItemToWishlist(page: Page, title: string) {
   const amazonUrl =
@@ -52,6 +13,10 @@ async function addItemToWishlist(page: Page, title: string) {
 }
 
 test.describe("Wishlist End-to-End Tests", () => {
+  test.beforeEach(async ({ page }) => {
+    await stubThirdParties(page);
+  });
+
   test("user can sign up, create, and view a wishlist", async ({ page }) => {
     const { wishlistName } = await signUpAndCreateWishlist(page);
 
@@ -136,6 +101,10 @@ test.describe("Wishlist End-to-End Tests", () => {
     await expect(page.getByText(wishlistName)).not.toBeVisible();
   });
 
+  // Button names are matched exactly below: Playwright matches names as
+  // case-insensitive substrings, and "Unfollow this wishlist" contains "follow",
+  // so waiting for a "Follow" button passed while the Unfollow button was still
+  // showing. The test then navigated away and cancelled the unfollow request.
   test("user can share a wishlist and another user can follow it", async ({
     browser,
   }) => {
@@ -161,9 +130,9 @@ test.describe("Wishlist End-to-End Tests", () => {
     ).toBeVisible();
 
     // User B follows the wishlist
-    await pageB.getByRole("button", { name: "Follow" }).click();
+    await pageB.getByRole("button", { name: "Follow this wishlist", exact: true }).click();
     // Expect button to change to "Unfollow"
-    await expect(pageB.getByRole("button", { name: "Unfollow" })).toBeVisible();
+    await expect(pageB.getByRole("button", { name: "Unfollow this wishlist", exact: true })).toBeVisible();
 
     // User B goes to dashboard and sees the followed wishlist
     await pageB.goto("/");
@@ -174,8 +143,8 @@ test.describe("Wishlist End-to-End Tests", () => {
 
     // User B unfollows
     await pageB.getByText(wishlistName).click();
-    await pageB.getByRole("button", { name: "Unfollow" }).click();
-    await expect(pageB.getByRole("button", { name: "Follow" })).toBeVisible();
+    await pageB.getByRole("button", { name: "Unfollow this wishlist", exact: true }).click();
+    await expect(pageB.getByRole("button", { name: "Follow this wishlist", exact: true })).toBeVisible();
 
     // User B goes to dashboard and should NOT see the wishlist
     await pageB.goto("/");
@@ -189,7 +158,10 @@ test.describe("Wishlist End-to-End Tests", () => {
     page,
   }) => {
     // Mock RapidAPI response to ensure multiple images are returned
-    await page.route("*rapidapi.com*", async (route) => {
+    // A regex: a glob "*rapidapi.com*" cannot match a full URL because `*` does
+    // not cross "/", so the mock would never apply and the test would call the
+    // real API.
+    await page.route(/rapidapi\.com/, async (route) => {
       const json = {
         status: "success",
         title: "Michael Kors Malone Billfold",

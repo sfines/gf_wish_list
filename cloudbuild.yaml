@@ -1,0 +1,18 @@
+# Builds the front-end image with the API URL baked in. `gcloud builds submit
+# --tag` cannot pass Docker build arguments, so deploy-cloud-run.sh submits this
+# file instead. The API URL is compiled into the bundle at build time and there
+# is no fallback, so an image built without it cannot reach the API at all.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg
+      - VITE_API_URL=${_VITE_API_URL}
+      - -t
+      - ${_IMAGE}
+      - .
+images:
+  - ${_IMAGE}
+substitutions:
+  _VITE_API_URL: ""
+  _IMAGE: ""

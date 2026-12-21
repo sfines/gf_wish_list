@@ -1,0 +1,640 @@
+<!doctype html>
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest 5160a09fbd9ced84d2a0166d250f1110567f1b1a14ddd9090928640096a63f83. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Upload an image for an item that has none | OpenSpec review</title>
+<style>
+  :root { color-scheme: light dark; --base:#f4f7fc; --panel:#fff; --ink:#182339; --muted:#465978; --line:#d2dae9; --accent:#1849a9; --soft:#eaf1ff; --alert:#a32119; --alert-bg:#ffebe8; }
+  @media (prefers-color-scheme: dark) { :root { --base:#101724; --panel:#182335; --ink:#eaf0ff; --muted:#bac8e4; --line:#3a4a66; --accent:#a9c5ff; --soft:#202f49; --alert:#ffd1ca; --alert-bg:#562821; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:1rem/1.6 system-ui,sans-serif; background:var(--base); color:var(--ink); overflow-wrap:anywhere; }
+  main { width:min(100% - 2rem, 65rem); margin:1.5rem auto 3rem; }
+  header, section { margin-block:1rem; padding:clamp(1rem,4vw,2rem); background:var(--panel); border:1px solid var(--line); border-radius:1rem; }
+  header, #decisions { border-top:4px solid var(--accent); }
+  h1,h2,h3,h4 { line-height:1.25; }
+  h1,h2 { margin:0 0 .65em; }
+  h1 { font-size:clamp(1.9rem,6vw,3rem); }
+  h3 { margin-top:1.65rem; }
+  p { max-width:78ch; }
+  ul,ol { padding-inline-start:1.35rem; }
+  li + li { margin-top:.55rem; }
+  a { color:var(--accent); }
+  code,pre { font:0.93em ui-monospace,monospace; }
+  code { background:var(--soft); padding:.13em .29em; border-radius:.24em; }
+  pre { max-width:100%; overflow:auto; padding:.8rem; }
+  .meta,.task-label { color:var(--muted); }
+  .breaking { color:var(--alert); background:var(--alert-bg); padding:.15em .35em; border-radius:.3em; }
+  .task-label { font-size:.78em; font-weight:650; background:var(--soft); padding:.12em .35em; border-radius:.25em; }
+  nav ul { display:flex; flex-wrap:wrap; column-gap:1.3rem; padding:0; list-style:none; }
+  nav li + li { margin-top:0; }
+  .diagram { max-width:100%; overflow-x:auto; border-radius:.6rem; border:1px solid var(--line); background:var(--soft); }
+  .diagram pre { margin:0; min-width:36rem; }
+  details { margin:.4rem 0 1.2rem; }
+  summary { cursor:pointer; color:var(--accent); }
+</style>
+<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+  });
+</script>
+</head>
+<body>
+<main>
+<header>
+<h1>Upload an image for an item that has none</h1>
+<p class="meta"><code>add-item-image-upload</code> · Strict validation passed · Generated 2026-12-21</p>
+<p>
+An item gets its picture only from a product page: the app reads the page&#x27;s Open Graph images and the owner picks one. Gifts without a page (a handmade item, a store with no preview image, a photo of the exact thing) end up as a &quot;No Image&quot; placeholder, and the owner has no way to fix it. Owners should be able to upload a photo themselves, with a firm size limit, and every viewer of the list should see it.
+</p>
+<nav aria-label="Source documents"><ul><li><a href="./proposal.md">proposal.md</a></li><li><a href="./design.md">design.md</a></li><li><a href="./tasks.md">tasks.md</a></li><li><a href="./specs/item-image-upload/spec.md">spec.md</a></li></ul></nav>
+</header>
+<section id="decisions" aria-labelledby="decisions-heading"><h2 id="decisions-heading">Decisions needed</h2>
+<p>
+These are recommendations. Edit the review form and copy the prompt if you want something different.
+</p>
+<ol>
+<li><strong>Upload path.</strong> Recommended: browser sends the file to the API, which validates and writes to the bucket. Alternative: the API issues a signed PUT URL and the browser uploads straight to the bucket.</li>
+<li><strong>Limits.</strong> Recommended: 5 MiB, 8192 px per side, JPEG/PNG/WebP/GIF. Phone photos are often 3–8 MiB, so a smaller cap makes owners hit the limit; client-side downscaling is out of scope.</li>
+<li><strong>Signed URL lifetime.</strong> Recommended: 1 hour. Shorter means more re-signing; longer widens how long a leaked link works.</li>
+<li><strong>Bucket.</strong> Recommended: <code>gf-wishlist-6a406a-item-images</code> in <code>us-central1</code>, next to the API, with public access prevention enforced and uniform bucket-level access.</li>
+<li><strong>Cleanup.</strong> Recommended: best-effort delete plus logging, no sweeper job. Alternative: add a scheduled sweep for objects no item references.</li>
+<li><strong>Provisioning and rollout.</strong> Creating the bucket, IAM bindings, the migration and the deploy each need your separate approval when we get there; this plan authorizes none of them.</li>
+</ol>
+<h3>Generate a reply with your decisions</h3>
+<p id="review-options">The recommended choices are preselected. The form generates a local prompt for OpenCode; it does not grant approval, create credentials, or run a deployment.</p>
+<style>
+  .decision-form { display:grid; gap:.75rem; }
+  .decision-form label { font-weight:650; }
+  .decision-form select, .decision-form textarea { width:100%; min-width:0; box-sizing:border-box; color:var(--ink); background:var(--panel); border:1px solid var(--muted); padding:.55rem; font:inherit; border-radius:.4rem; }
+  .decision-form textarea { resize:vertical; }
+  .decision-form button { font:inherit; color:var(--accent); background:var(--soft); border:1px solid var(--muted); border-radius:.4rem; padding:.5rem .75rem; }
+  .decision-actions { display:flex; gap:.55rem; flex-wrap:wrap; }
+</style>
+<form class="decision-form" id="decision-form" aria-describedby="review-options">
+  <label for="path-choice">1. Upload path</label>
+  <select id="path-choice">
+    <option value="api">Browser uploads to the API, which validates and writes to the bucket (recommended)</option>
+    <option value="signed">Browser uploads straight to the bucket with a signed PUT URL</option>
+  </select>
+  <label for="limits-choice">2. File limits</label>
+  <select id="limits-choice">
+    <option value="std">5 MiB, 8192 px per side, JPEG/PNG/WebP/GIF (recommended)</option>
+    <option value="small">2 MiB, 4096 px per side, JPEG/PNG/WebP</option>
+  </select>
+  <label for="ttl-choice">3. Signed URL lifetime</label>
+  <select id="ttl-choice">
+    <option value="hour">1 hour (recommended)</option>
+    <option value="day">24 hours</option>
+  </select>
+  <label for="bucket-choice">4. Bucket</label>
+  <select id="bucket-choice">
+    <option value="central">gf-wishlist-6a406a-item-images in us-central1 (recommended)</option>
+    <option value="other">Different name or region (say which in your reply)</option>
+  </select>
+  <label for="cleanup-choice">5. Orphaned objects</label>
+  <select id="cleanup-choice">
+    <option value="besteffort">Best-effort delete with logging; no sweeper (recommended)</option>
+    <option value="sweeper">Also add a scheduled sweeper</option>
+  </select>
+<div class="decision-actions">
+    <button type="submit">Generate prompt</button>
+    <button id="copy-options" type="button" disabled>Copy prompt</button>
+  </div>
+  <div id="options-result" hidden>
+    <label for="decision-prompt">Prompt to paste into OpenCode</label>
+    <textarea id="decision-prompt" rows="9" readonly></textarea>
+  </div>
+  <p id="options-status" role="status"></p>
+</form>
+<noscript><p>JavaScript is disabled; use the decision list above to write your reply.</p></noscript>
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const form = get('decision-form');
+  const output = get('decision-prompt');
+  const result = get('options-result');
+  const copy = get('copy-options');
+  const status = get('options-status');
+  const text = {"path": {"api": "Upload through the API, which validates type, size and content before writing to the bucket.", "signed": "Use a signed PUT URL so the browser uploads straight to the bucket; accept that content is not validated server-side."}, "limits": {"std": "Use a 5 MiB limit, 8192 px per side, and JPEG, PNG, WebP and GIF only.", "small": "Use a 2 MiB limit, 4096 px per side, and JPEG, PNG and WebP only."}, "ttl": {"hour": "Make signed URLs valid for 1 hour.", "day": "Make signed URLs valid for 24 hours."}, "bucket": {"central": "Plan the bucket gf-wishlist-6a406a-item-images in us-central1 with public access prevention enforced.", "other": "Use a different bucket name or region; I will state it in my reply."}, "cleanup": {"besteffort": "Delete superseded objects best-effort with logging and add no sweeper job.", "sweeper": "Also plan a scheduled sweeper that deletes objects no item references."}};
+  const labels = {path:'Upload path', limits:'File limits', ttl:'Signed URL lifetime', bucket:'Bucket', cleanup:'Orphaned objects'};
+  form.addEventListener('input', () => {
+    if (result.hidden) return;
+    result.hidden = true;
+    copy.disabled = true;
+    status.textContent = 'Choices changed. Generate a new prompt to copy.';
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const lines = Object.keys(labels).map((k, i) => `${i + 1}. ${labels[k]}: ${text[k][get(k + '-choice').value]}`);
+    output.value = [
+      'Record these review decisions in OpenSpec change `add-item-image-upload` and regenerate the HTML review:', '',
+      ...lines, '',
+      'Planning only. This is not approval to create the bucket, change IAM, apply the migration, deploy, or write any code.'
+    ].join('\n');
+    result.hidden = false;
+    copy.disabled = false;
+    output.focus();
+    status.textContent = 'Prompt ready to copy.';
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(output.value);
+      status.textContent = 'Prompt copied.';
+    } catch {
+      output.focus();
+      output.select();
+      status.textContent = 'Prompt selected. Use your browser\u2019s Copy command.';
+    }
+  });
+})();
+</script>
+
+</section>
+<section id="why" aria-labelledby="why-heading"><h2 id="why-heading">Why</h2>
+<p>
+An item gets its picture only from a product page: the app reads the page&#x27;s Open Graph images and the owner picks one. Gifts without a page (a handmade item, a store with no preview image, a photo of the exact thing) end up as a &quot;No Image&quot; placeholder, and the owner has no way to fix it. Owners should be able to upload a photo themselves, with a firm size limit, and every viewer of the list should see it.
+</p>
+</section>
+<section id="changes" aria-labelledby="changes-heading"><h2 id="changes-heading">What changes</h2>
+<ul>
+<li><strong>Upload for imageless items.</strong> When an item has no <code>image_url</code>, the owner can upload one image file from the add/edit dialog. Accepted: JPEG, PNG, WebP and GIF, at most 5 MiB and 8192 px per side. SVG and anything the server cannot decode as a real raster image are rejected.</li>
+<li><strong>Stored in a private Cloud Storage bucket, not in the database.</strong> The file goes to a private GCS bucket (uniform bucket-level access, public access prevention enforced). Postgres holds only the object path in a new <code>items.image_path</code> column.</li>
+<li><strong>Loaded by a short-lived secure URL.</strong> The API turns the stored path into a V4 signed GET URL valid for one hour and returns it in the item&#x27;s existing <code>image_url</code> field, so every read path (owner, follower, anonymous share link) renders it with no new client logic. The bucket is never public.</li>
+<li><strong>New API operations.</strong> <code>PUT /wishlists/{id}/items/{itemId}/image</code> uploads or replaces the image; <code>DELETE</code> on the same path removes it. Only the wishlist owner may call them. Uploads go through the API, which checks type, size and content before anything is written to the bucket.</li>
+<li><strong>One image source per item.</strong> An item has either an external <code>image_url</code> or an uploaded image, never both: enforced by an API check and a database constraint. Selecting an external image on an item with an upload requires removing the upload first.</li>
+<li><strong>Cleanup.</strong> Replacing or removing an image, or deleting an item or wishlist, deletes the stored object on a best-effort basis.</li>
+<li><strong>Operations.</strong> A new optional <code>GCS_BUCKET</code> setting enables uploads; without it the endpoints answer that uploads are unavailable. The Cloud Run service account gets object access on that one bucket and permission to sign URLs without any key file, so the &quot;no secrets in the service&quot; rule still holds.</li>
+<li><strong>Not BREAKING.</strong> Existing items, endpoints and responses are unchanged apart from one added boolean, <code>image_uploaded</code>, on items.</li>
+</ul>
+</section>
+<section id="impact" aria-labelledby="impact-heading"><h2 id="impact-heading">Impact</h2>
+<h3>New Capabilities</h3>
+<ul>
+<li><code>item-image-upload</code>: uploading, replacing, removing and displaying a user-supplied item image stored outside the database, including limits, authorization and URL lifetime.</li>
+</ul>
+<h3>Modified Capabilities</h3>
+<ul>
+<li>None. The <code>wishlist-items</code> image requirements are still in the open <code>add-item-image-validation</code> change and are not in <code>openspec/specs/</code> yet, so nothing is modified here. An item&#x27;s uploaded image reuses the <code>image_url</code> display behavior defined there.</li>
+</ul>
+<ul>
+<li><strong>API (Go):</strong> a new storage package with a Cloud Storage implementation and an in-memory fake, two handlers and routes, <code>GCS_BUCKET</code> config, signed-URL resolution wherever items are serialized, a per-route read deadline for uploads, and contract tests. New dependency: <code>cloud.google.com/go/storage</code>.</li>
+<li><strong>Database:</strong> one forward-only migration adding <code>items.image_path</code> plus constraints; no policy changes.</li>
+<li><strong>Frontend:</strong> upload control and preview in <code>WishlistItemDialog</code>, <code>uploadItemImage</code>/<code>deleteItemImage</code> in <code>src/utils/api.ts</code>, an edit-form change so a signed URL is never written back into <code>image_url</code>, and tests.</li>
+<li><strong>Infrastructure and secrets:</strong> one GCS bucket in <code>gf-wishlist-6a406a</code>, IAM bindings for the Cloud Run service account, one new Cloud Run environment variable. No service account key, no new secret. Provisioning and deploying need separate approval from the project owner; this proposal authorizes planning only.</li>
+<li><strong>Out of scope:</strong> client-side resizing or cropping, image moderation, multiple uploaded images per item, a CDN, uploading for several items at once, and replacing the Open Graph image flow.</li>
+</ul>
+</section>
+<section id="diagrams" aria-labelledby="diagrams-heading"><h2 id="diagrams-heading">Diagrams</h2>
+<h3>Architecture: current and proposed</h3>
+<div class="diagram"><pre class="mermaid">flowchart LR
+  subgraph Current[&quot;Current&quot;]
+    B1[&quot;Browser&quot;] --&gt; A1[&quot;Go API on Cloud Run&quot;] --&gt; P1[&quot;Supabase PostgREST + Postgres&quot;]
+    B1 -.-&gt;|&quot;Open Graph images, external URLs&quot;| X1[&quot;Product pages&quot;]
+  end
+  subgraph Proposed[&quot;Proposed&quot;]
+    B2[&quot;Browser&quot;] --&gt; A2[&quot;Go API on Cloud Run&quot;] --&gt; P2[&quot;Supabase PostgREST + Postgres&quot;]
+    A2 --&gt;|&quot;NEW: write, delete&quot;| G[&quot;NEW: private GCS bucket&quot;]
+    A2 --&gt;|&quot;NEW: signBlob&quot;| I[&quot;NEW: IAM Credentials&quot;]
+    B2 --&gt;|&quot;NEW: signed GET, 1 hour&quot;| G
+  end</pre></div>
+<details><summary>Diagram source</summary><pre>flowchart LR
+  subgraph Current[&quot;Current&quot;]
+    B1[&quot;Browser&quot;] --&gt; A1[&quot;Go API on Cloud Run&quot;] --&gt; P1[&quot;Supabase PostgREST + Postgres&quot;]
+    B1 -.-&gt;|&quot;Open Graph images, external URLs&quot;| X1[&quot;Product pages&quot;]
+  end
+  subgraph Proposed[&quot;Proposed&quot;]
+    B2[&quot;Browser&quot;] --&gt; A2[&quot;Go API on Cloud Run&quot;] --&gt; P2[&quot;Supabase PostgREST + Postgres&quot;]
+    A2 --&gt;|&quot;NEW: write, delete&quot;| G[&quot;NEW: private GCS bucket&quot;]
+    A2 --&gt;|&quot;NEW: signBlob&quot;| I[&quot;NEW: IAM Credentials&quot;]
+    B2 --&gt;|&quot;NEW: signed GET, 1 hour&quot;| G
+  end</pre></details>
+<h3>Sequence: owner uploads an image</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor Owner
+  participant API as Go API
+  participant DB as Supabase (RLS)
+  participant GCS as GCS bucket
+  Owner-&gt;&gt;API: PUT /wishlists/id/items/itemId/image (bytes)
+  API-&gt;&gt;DB: owns wishlist? item has no image_url?
+  DB--&gt;&gt;API: yes
+  API-&gt;&gt;API: size cap, sniff type, DecodeConfig, dimensions
+  API-&gt;&gt;GCS: write items/itemId/uuid.ext (DoesNotExist)
+  API-&gt;&gt;DB: set image_path
+  alt database update fails
+    API-&gt;&gt;GCS: delete new object
+    API--&gt;&gt;Owner: 5xx problem
+  else success
+    API-&gt;&gt;GCS: delete previous object (best effort)
+    API--&gt;&gt;Owner: 200 item with signed image_url
+  end</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor Owner
+  participant API as Go API
+  participant DB as Supabase (RLS)
+  participant GCS as GCS bucket
+  Owner-&gt;&gt;API: PUT /wishlists/id/items/itemId/image (bytes)
+  API-&gt;&gt;DB: owns wishlist? item has no image_url?
+  DB--&gt;&gt;API: yes
+  API-&gt;&gt;API: size cap, sniff type, DecodeConfig, dimensions
+  API-&gt;&gt;GCS: write items/itemId/uuid.ext (DoesNotExist)
+  API-&gt;&gt;DB: set image_path
+  alt database update fails
+    API-&gt;&gt;GCS: delete new object
+    API--&gt;&gt;Owner: 5xx problem
+  else success
+    API-&gt;&gt;GCS: delete previous object (best effort)
+    API--&gt;&gt;Owner: 200 item with signed image_url
+  end</pre></details>
+<h3>Sequence: visitor reads a shared list</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor Visitor
+  participant API as Go API
+  participant DB as Supabase (anon + RLS)
+  participant IAM as IAM Credentials
+  participant GCS as GCS bucket
+  Visitor-&gt;&gt;API: GET /wishlists/shared/token
+  API-&gt;&gt;DB: select wishlist with items
+  DB--&gt;&gt;API: items with image_path
+  API-&gt;&gt;IAM: signBlob (only on cache miss)
+  IAM--&gt;&gt;API: signature
+  API--&gt;&gt;Visitor: items with signed image_url, no image_path
+  Visitor-&gt;&gt;GCS: GET signed URL
+  GCS--&gt;&gt;Visitor: image bytes</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor Visitor
+  participant API as Go API
+  participant DB as Supabase (anon + RLS)
+  participant IAM as IAM Credentials
+  participant GCS as GCS bucket
+  Visitor-&gt;&gt;API: GET /wishlists/shared/token
+  API-&gt;&gt;DB: select wishlist with items
+  DB--&gt;&gt;API: items with image_path
+  API-&gt;&gt;IAM: signBlob (only on cache miss)
+  IAM--&gt;&gt;API: signature
+  API--&gt;&gt;Visitor: items with signed image_url, no image_path
+  Visitor-&gt;&gt;GCS: GET signed URL
+  GCS--&gt;&gt;Visitor: image bytes</pre></details>
+<h3>Data model: <code>items</code></h3>
+<p>
+Derived from <code>supabase/migrations/20251207000000_init_schema.sql</code>; only the marked parts are new.
+</p>
+<div class="diagram"><pre class="mermaid">erDiagram
+  wishlists ||--o{ items : &quot;has&quot;
+  wishlists {
+    uuid id PK
+    uuid user_id FK
+    text name
+    text share_token
+  }
+  items {
+    uuid id PK
+    uuid wishlist_id FK
+    text title
+    text url
+    text image_url &quot;external, null when uploaded&quot;
+    text_array image_urls
+    boolean claimed
+    text image_path &quot;NEW: GCS object path&quot;
+  }</pre></div>
+<details><summary>Diagram source</summary><pre>erDiagram
+  wishlists ||--o{ items : &quot;has&quot;
+  wishlists {
+    uuid id PK
+    uuid user_id FK
+    text name
+    text share_token
+  }
+  items {
+    uuid id PK
+    uuid wishlist_id FK
+    text title
+    text url
+    text image_url &quot;external, null when uploaded&quot;
+    text_array image_urls
+    boolean claimed
+    text image_path &quot;NEW: GCS object path&quot;
+  }</pre></details>
+<p>
+New constraints on <code>items</code>: <code>image_path</code> and <code>image_url</code> cannot both be set; <code>image_path</code> must start with <code>items/</code> followed by the item&#x27;s own id and a slash. No policy changes.
+</p>
+<h3>Types in the new code</h3>
+<div class="diagram"><pre class="mermaid">classDiagram
+  class Images {
+    &lt;&lt;interface&gt;&gt;
+    +Put(ctx, path, contentType, data) error
+    +Delete(ctx, path) error
+    +SignedURL(ctx, path) string, error
+  }
+  class GCSImages {
+    -bucket string
+    +Put()
+    +Delete()
+    +SignedURL()
+  }
+  class MemoryImages {
+    +Put()
+    +Delete()
+    +SignedURL()
+  }
+  class URLCache {
+    -ttl Duration
+    +Get(path) string
+    +Forget(path)
+  }
+  class Server {
+    +Images Images
+    -putItemImage()
+    -deleteItemImage()
+  }
+  Images &lt;|.. GCSImages
+  Images &lt;|.. MemoryImages
+  Server --&gt; Images
+  GCSImages --&gt; URLCache</pre></div>
+<details><summary>Diagram source</summary><pre>classDiagram
+  class Images {
+    &lt;&lt;interface&gt;&gt;
+    +Put(ctx, path, contentType, data) error
+    +Delete(ctx, path) error
+    +SignedURL(ctx, path) string, error
+  }
+  class GCSImages {
+    -bucket string
+    +Put()
+    +Delete()
+    +SignedURL()
+  }
+  class MemoryImages {
+    +Put()
+    +Delete()
+    +SignedURL()
+  }
+  class URLCache {
+    -ttl Duration
+    +Get(path) string
+    +Forget(path)
+  }
+  class Server {
+    +Images Images
+    -putItemImage()
+    -deleteItemImage()
+  }
+  Images &lt;|.. GCSImages
+  Images &lt;|.. MemoryImages
+  Server --&gt; Images
+  GCSImages --&gt; URLCache</pre></details>
+<h3>State: an item&#x27;s image source</h3>
+<div class="diagram"><pre class="mermaid">stateDiagram-v2
+  [*] --&gt; NoImage
+  NoImage --&gt; External: set image_url
+  NoImage --&gt; Uploaded: upload
+  External --&gt; NoImage: clear image_url
+  Uploaded --&gt; Uploaded: replace
+  Uploaded --&gt; NoImage: remove
+  External --&gt; External: change image_url
+  External --&gt; Uploaded: not allowed, 409
+  Uploaded --&gt; External: not allowed, 422</pre></div>
+<details><summary>Diagram source</summary><pre>stateDiagram-v2
+  [*] --&gt; NoImage
+  NoImage --&gt; External: set image_url
+  NoImage --&gt; Uploaded: upload
+  External --&gt; NoImage: clear image_url
+  Uploaded --&gt; Uploaded: replace
+  Uploaded --&gt; NoImage: remove
+  External --&gt; External: change image_url
+  External --&gt; Uploaded: not allowed, 409
+  Uploaded --&gt; External: not allowed, 422</pre></details>
+</section>
+<section id="requirements" aria-labelledby="requirements-heading"><h2 id="requirements-heading">Requirements</h2>
+<h3><code>item-image-upload</code></h3>
+<h3>ADDED Requirements</h3>
+<h3>Requirement: Owner uploads an image for an item without one</h3>
+<p>
+The system SHALL let the owner of a wishlist upload one image for an item in that wishlist when the item has no external <code>image_url</code>. The accepted formats are JPEG, PNG, WebP and GIF, decided by the file&#x27;s actual content and not by its name or declared type alone. The system SHALL reject a file larger than 5 MiB, wider or taller than 8192 pixels, or not decodable as one of those formats, and SHALL store nothing for a rejected file.
+</p>
+<h4>Scenario: Owner uploads a valid image</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads a 1 MiB JPEG for an item that has no <code>image_url</code></li>
+<li><strong>THEN</strong> the item shows that image and reports <code>image_uploaded</code> as true</li>
+</ul>
+<h4>Scenario: File over the size limit</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads a file larger than 5 MiB</li>
+<li><strong>THEN</strong> the system responds 413 and the item is unchanged</li>
+</ul>
+<h4>Scenario: Unsupported or disguised file</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads an SVG, a text file renamed to <code>.jpg</code>, or an image whose declared type differs from its content</li>
+<li><strong>THEN</strong> the system responds 415 or 422, stores nothing, and the item is unchanged</li>
+</ul>
+<h4>Scenario: Image dimensions too large</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads an image more than 8192 pixels wide or tall</li>
+<li><strong>THEN</strong> the system responds 422 and stores nothing</li>
+</ul>
+<h3>Requirement: An item has one image source</h3>
+<p>
+The system SHALL keep an item&#x27;s external <code>image_url</code> and its uploaded image mutually exclusive. An upload SHALL be refused while the item has an external <code>image_url</code>, and an external <code>image_url</code> SHALL be refused while the item has an uploaded image. Removing the uploaded image SHALL make the item imageless again.
+</p>
+<h4>Scenario: Upload to an item with an external image</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads a file for an item whose <code>image_url</code> is set</li>
+<li><strong>THEN</strong> the system responds 409 and the item is unchanged</li>
+</ul>
+<h4>Scenario: Selecting an external image over an upload</h4>
+<ul>
+<li><strong>WHEN</strong> the owner sets <code>image_url</code> on an item that has an uploaded image</li>
+<li><strong>THEN</strong> the system rejects the change and the uploaded image remains</li>
+</ul>
+<h4>Scenario: Remove then select</h4>
+<ul>
+<li><strong>WHEN</strong> the owner removes the uploaded image and then sets an external <code>image_url</code></li>
+<li><strong>THEN</strong> the item shows the external image and reports <code>image_uploaded</code> as false</li>
+</ul>
+<h3>Requirement: Only the wishlist owner can change an uploaded image</h3>
+<p>
+The system SHALL allow only the authenticated owner of the wishlist to upload, replace or remove an item&#x27;s image. Requests from anyone else, including followers and visitors holding a share link, SHALL be refused before any file is written to storage.
+</p>
+<h4>Scenario: Signed-out request</h4>
+<ul>
+<li><strong>WHEN</strong> a request without a valid access token tries to upload an image</li>
+<li><strong>THEN</strong> the system responds 401 and stores nothing</li>
+</ul>
+<h4>Scenario: Non-owner request</h4>
+<ul>
+<li><strong>WHEN</strong> a signed-in user who does not own the wishlist tries to upload or remove an image, even if they can view the wishlist</li>
+<li><strong>THEN</strong> the system responds 403 or 404 and stores nothing</li>
+</ul>
+<h3>Requirement: Uploaded images are private and shown through short-lived URLs</h3>
+<p>
+The system SHALL store uploaded images in a private object-storage bucket and SHALL NOT make the bucket or its objects publicly readable. The system SHALL return, as the item&#x27;s <code>image_url</code>, a signed URL that expires after at most one hour, for every viewer who can read the item: the owner, followers, and visitors holding the share link. The system SHALL NOT expose the stored object path in any response, and SHALL NOT persist a signed URL in the database.
+</p>
+<h4>Scenario: Visitor sees an uploaded image</h4>
+<ul>
+<li><strong>WHEN</strong> a visitor opens a shared wishlist containing an item with an uploaded image</li>
+<li><strong>THEN</strong> the item&#x27;s <code>image_url</code> is a signed URL that loads the image and stops working after it expires</li>
+</ul>
+<h4>Scenario: Direct bucket access</h4>
+<ul>
+<li><strong>WHEN</strong> someone requests an uploaded object&#x27;s plain bucket URL without a valid signature</li>
+<li><strong>THEN</strong> storage denies the request</li>
+</ul>
+<h4>Scenario: Object path stays internal</h4>
+<ul>
+<li><strong>WHEN</strong> any item is read through the API</li>
+<li><strong>THEN</strong> the response contains no <code>image_path</code> field</li>
+</ul>
+<h4>Scenario: Cross-item path is impossible</h4>
+<ul>
+<li><strong>WHEN</strong> any client tries to store an <code>image_path</code> that belongs to another item</li>
+<li><strong>THEN</strong> the database rejects the write</li>
+</ul>
+<h3>Requirement: Replacing and removing images cleans up storage</h3>
+<p>
+The system SHALL let the owner replace the uploaded image with a new upload, and remove it. After a successful replace or removal, and after the item or its wishlist is deleted, the system SHALL delete the superseded stored object. A failed cleanup SHALL NOT fail the request that triggered it and SHALL be logged.
+</p>
+<h4>Scenario: Replace</h4>
+<ul>
+<li><strong>WHEN</strong> the owner uploads a new image for an item that already has an uploaded image</li>
+<li><strong>THEN</strong> the item shows the new image and the previous object is deleted</li>
+</ul>
+<h4>Scenario: Remove</h4>
+<ul>
+<li><strong>WHEN</strong> the owner removes the uploaded image</li>
+<li><strong>THEN</strong> the item has no image, the response is 204, and the object is deleted</li>
+</ul>
+<h4>Scenario: Failed upload keeps the old image</h4>
+<ul>
+<li><strong>WHEN</strong> an upload fails after validation, for example because storage is unavailable</li>
+<li><strong>THEN</strong> the item keeps its previous image and no orphan object remains from this attempt where cleanup is possible</li>
+</ul>
+<h3>Requirement: Uploads degrade safely when storage is unavailable</h3>
+<p>
+The system SHALL answer 503 with a problem response when image storage is not configured, cannot be reached, or the service is at its limit of concurrent uploads, and SHALL leave every other wishlist and item operation working. The system SHALL NOT require a service account key file or any new secret to read or write images.
+</p>
+<h4>Scenario: Storage not configured</h4>
+<ul>
+<li><strong>WHEN</strong> the service runs without a configured bucket and a client uploads an image</li>
+<li><strong>THEN</strong> the system responds 503 and all other endpoints behave as before</li>
+</ul>
+<h4>Scenario: Image URL cannot be signed</h4>
+<ul>
+<li><strong>WHEN</strong> signing an uploaded image&#x27;s URL fails while reading a wishlist</li>
+<li><strong>THEN</strong> the wishlist is still returned, that item&#x27;s <code>image_url</code> is null, and the failure is logged</li>
+</ul>
+<h3>Requirement: Owner can upload from the item dialog</h3>
+<p>
+The item dialog SHALL offer a file chooser for an image when the item has no image, show a preview of the chosen file before saving, check type and size in the browser before sending, and show the server&#x27;s reason when an upload is rejected. When the item has an uploaded image, the dialog SHALL offer replace and remove. When the item has an external image, the dialog SHALL NOT offer an upload.
+</p>
+<h4>Scenario: Choose a file while adding an item</h4>
+<ul>
+<li><strong>WHEN</strong> the owner adds an item without a link, chooses a valid image, and saves</li>
+<li><strong>THEN</strong> the item is created and the image is uploaded, and the item shows the image</li>
+</ul>
+<h4>Scenario: Oversized file chosen</h4>
+<ul>
+<li><strong>WHEN</strong> the owner chooses a file over 5 MiB</li>
+<li><strong>THEN</strong> the dialog shows a size message and sends nothing</li>
+</ul>
+<h4>Scenario: Upload fails after the item is created</h4>
+<ul>
+<li><strong>WHEN</strong> the item is created but its upload fails</li>
+<li><strong>THEN</strong> the item remains, the owner sees an error naming the cause, and can retry from the edit dialog</li>
+</ul>
+<h4>Scenario: Editing an item with an uploaded image</h4>
+<ul>
+<li><strong>WHEN</strong> the owner edits the title of an item that has an uploaded image and saves</li>
+<li><strong>THEN</strong> the signed URL is not written back into <code>image_url</code> and the uploaded image remains</li>
+</ul>
+</section>
+<section id="design" aria-labelledby="design-heading"><h2 id="design-heading">Design decisions</h2>
+<ol>
+<li><strong>Upload through the API.</strong> The API reads the whole body (at most 5 MiB plus one byte, via <code>http.MaxBytesReader</code>), sniffs the content type from the bytes with <code>http.DetectContentType</code>, requires it to match the declared type, and runs <code>image.DecodeConfig</code> for the format and dimensions before writing anything. A direct signed PUT cannot do any of that: storage would accept whatever bytes the browser sent, SVG or HTML included, and the size cap would rest on a header. Cost: the bytes pass through Cloud Run. At 5 MiB that is small, and Cloud Run&#x27;s request size limit is far above it. Only the three decoders for the allowed formats are linked in.</li>
+<li><strong>Store a path, return a signed URL in the existing field.</strong> <code>items.image_path</code> holds <code>items/{item id}/{random uuid}.{ext}</code>. A signed URL is never stored because it expires. On every read, the store layer replaces the item&#x27;s <code>image_url</code> with a freshly signed GET URL and adds <code>image_uploaded: true</code>; the stored <code>image_path</code> is stripped from responses. The frontend already renders <code>image_url</code> everywhere (list, share view, carousel), so display needs no new branch. The cost is that <code>image_url</code> in a response is not always what is in the database, which is why the edit form must stop echoing it back (decision 5).</li>
+<li><strong>Keyless signing.</strong> The Cloud Storage Go client signs V4 URLs through the IAM Credentials <code>signBlob</code> call using the Cloud Run service account&#x27;s own identity, so no key file exists. The service account needs <code>roles/storage.objectUser</code> on the one bucket (read, write, delete objects) and <code>roles/iam.serviceAccountTokenCreator</code> on itself. Implementation task 1.1 confirms the exact client call and roles against current docs before code is written; if a role is missing at runtime the signing failure path in the spec (item returned without an image, error logged) applies.</li>
+<li><strong>Cache signed URLs in memory.</strong> Signing is a network call per URL, and a list can have dozens of items. The signer reuses a URL for a path until half its lifetime has passed, so each URL is valid for at least 30 minutes when served and signing calls stay bounded per instance. The cache is per instance and unbounded only by item count; entries are dropped on replace and removal.</li>
+<li><strong>One image source, enforced twice.</strong> The API refuses an upload (409) when <code>image_url</code> is set and refuses setting <code>image_url</code> (422) when <code>image_path</code> is set. The database backs both with <code>CHECK (image_path IS NULL OR image_url IS NULL)</code>. A second constraint, <code>CHECK (image_path IS NULL OR image_path LIKE &#x27;items/&#x27; || id::text || &#x27;/%&#x27;)</code>, stops an owner who calls PostgREST directly with their own token from pointing their item at another item&#x27;s object and receiving a signed URL for it. The edit form currently sends <code>image_url: editingItem.image_url</code> on every save; for an uploaded image that value is a signed URL, so the form omits <code>image_url</code> unless the owner changed it.</li>
+<li><strong>Authorize before touching storage.</strong> The handler first confirms, under the caller&#x27;s token, that the caller owns the wishlist and the item exists in it and has no <code>image_url</code>. Only then is the body read. After validation the order is: write the new object (never overwriting an existing name; <code>DoesNotExist</code> precondition), update <code>image_path</code> under RLS, then delete the old object. If the database update fails, the new object is deleted. A crash between steps can leave one orphan object, which is accepted (see risks).</li>
+<li><strong>Delete paths clean up too.</strong> Deleting an item reads its <code>image_path</code> first and deletes the object after the row is gone. Deleting a wishlist reads the paths of its items first. If the row delete fails nothing is removed; if object deletion fails it is logged.</li>
+<li><strong>Storage behind an interface.</strong> <code>storage.Images</code> has <code>Put</code>, <code>Delete</code> and <code>SignedURL</code>. The Cloud Storage version is the production implementation; an in-memory fake serves unit tests and the contract suite, so CI never needs a bucket or credentials. With no <code>GCS_BUCKET</code>, a nil implementation makes upload and delete answer 503 and makes reads skip signing.</li>
+<li><strong>Upload route gets its own limits.</strong> The default 15 s <code>ReadTimeout</code> and 10 s request context suit JSON, not 5 MiB over a mobile uplink. The upload route extends its own read deadline with <code>http.ResponseController</code> and uses a 30 s context; other routes keep their values. A semaphore allows 8 concurrent uploads per instance (about 40 MiB of buffered bodies), and a ninth gets 503 with <code>Retry-After</code>, so 256 MiB of memory is enough and no memory bump is needed.</li>
+<li><strong>Object metadata.</strong> Objects are written with the sniffed <code>Content-Type</code>, <code>Cache-Control: private, max-age=3600</code>, and a SHA-256 in metadata. SVG is not allowed, so a stored object cannot carry script. Loading the image in an <code>&lt;img&gt;</code> tag needs no CORS configuration.</li>
+<li><strong>Frontend flow.</strong> The dialog shows a file input only when the item has no <code>image_url</code> and no chosen candidate. In add mode the item must exist before an image can be attached, so the flow is create, then upload; if the upload fails the item stays and the owner sees why and can retry from edit. The browser checks type and size first for a fast message but the server is the authority. Previews use <code>URL.createObjectURL</code>, revoked on close.</li>
+</ol>
+<h3>Alternatives considered</h3>
+<ul>
+<li><strong>Signed PUT straight to the bucket:</strong> least load on the API, but no content validation and a header-only size limit; rejected. It is the fallback if API memory or latency becomes a problem.</li>
+<li><strong>Public bucket or public object URLs:</strong> no signing and cacheable, but links never expire and anyone with a URL keeps access after a list is unshared. Rejected for the &quot;secure URL&quot; requirement.</li>
+<li><strong>Image bytes in Postgres (<code>bytea</code>/base64):</strong> simplest, but bloats rows returned on every list read and backups. Rejected per the request.</li>
+<li><strong>Supabase Storage:</strong> keeps everything in one vendor with RLS-aware signed URLs. Not chosen because the request names GCS and the API already runs on GCP with keyless identity.</li>
+<li><strong>Stable proxy URL (<code>/items/{id}/image</code> redirecting to a fresh signed URL):</strong> avoids signing on list reads, but an <code>&lt;img&gt;</code> tag cannot send an Authorization header and visitors have no account, so it would need its own token scheme. Rejected.</li>
+<li><strong>A reusable signed URL stored with a far-future expiry:</strong> stored secrets that cannot be revoked. Rejected.</li>
+</ul>
+</section>
+<section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks and mitigations; migration and rollback</h2>
+<h3>Risks and mitigations</h3>
+<ul>
+<li><strong>Signing cost and quotas.</strong> Many items mean many <code>signBlob</code> calls. → The in-memory cache above bounds this; task 3.4 measures a list of 50 uploaded items and records the numbers. If it is still too slow, switch to signing with a dedicated key held in Secret Manager only with explicit approval, since that would break the keyless rule.</li>
+<li><strong>Leaked links.</strong> A signed URL works for anyone holding it until it expires. → One hour matches the existing exposure of anyone who has the share link; the URL is never persisted.</li>
+<li><strong>Orphan objects.</strong> A crash or failed delete can leave an unreferenced object. → Cleanup is best-effort with logs; a bucket lifecycle rule cannot tell referenced from orphaned objects, so a sweeper is deferred until orphans are observed in the logs.</li>
+<li><strong>Memory under load.</strong> Buffered uploads on a 256 MiB instance. → Semaphore of 8 and a 5 MiB cap bound it; load-test in task 3.3.</li>
+<li><strong>Decoder surface.</strong> Image decoders parse untrusted input. → Only <code>DecodeConfig</code> (header parse) is used for validation, with a dimension cap; the bytes are stored as received and never re-encoded or decoded in full on the server.</li>
+<li><strong>A signed URL leaking into <code>image_url</code>.</strong> A client that echoes it back. → Edit form fix, API 422, and the database constraint.</li>
+<li><strong>Response shape differs from stored data.</strong> Debugging confusion. → Documented here and in the API README; the stored path is never exposed.</li>
+<li><strong>New IAM surface.</strong> Object access and token-creator on the API&#x27;s identity. → Grants are scoped to one bucket and to the service account itself, and are listed in task 5.</li>
+</ul>
+<h3>Migration and rollback</h3>
+<ol>
+<li>Review and approve this plan. Nothing below is authorized by it.</li>
+<li>After approval, add the migration (column, two constraints), the API and the frontend behind the existing contract, with tests using the in-memory fake.</li>
+<li>Ask separately to: create the bucket with public access prevention, add IAM bindings, apply the migration, set <code>GCS_BUCKET</code>, and deploy API then frontend. The migration is additive and safe before any code uses it; API without the setting simply answers 503 for uploads.</li>
+<li><strong>Rollback:</strong> remove or unset <code>GCS_BUCKET</code> (uploads stop; items with uploaded images lose their picture and show the placeholder, nothing else changes) or redeploy the previous API image. The migration and bucket can stay. To fully remove the feature later, a new migration drops the column after objects are deleted.</li>
+</ol>
+</section>
+<section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
+<p>0 of 24 tasks complete.</p>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 1.1 Check current Cloud Storage Go client docs for keyless V4 signing on Cloud Run (signing call, required IAM roles, any <code>GoogleAccessID</code> handling) and record the exact calls in <code>design.md</code></li>
+<li class="task"><span class="task-label">Pending</span> 1.2 Record the owner&#x27;s answers to the decisions in <code>design.md</code> (limits, URL lifetime, bucket name and region, cleanup approach)</li>
+</ul>
+<h3>2. Database</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 2.1 Add a forward-only migration: <code>items.image_path text</code>, <code>CHECK (image_path IS NULL OR image_url IS NULL)</code>, and <code>CHECK (image_path IS NULL OR image_path LIKE &#x27;items/&#x27; || id::text || &#x27;/%&#x27;)</code>; no policy changes</li>
+<li class="task"><span class="task-label">Pending</span> 2.2 Test the constraints against a local Supabase database: both-set rejected, another item&#x27;s path rejected, null allowed</li>
+<li class="task"><span class="task-label">Pending</span> 2.3 Dry-run the migration (<code>supabase db push --dry-run</code>) and confirm it is the only pending migration</li>
+</ul>
+<h3>3. API</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 3.1 Add <code>storage.Images</code> (<code>Put</code>, <code>Delete</code>, <code>SignedURL</code>), the Cloud Storage implementation, an in-memory fake, and <code>GCS_BUCKET</code> config; extend the config test so the service still reads no key file or secret</li>
+<li class="task"><span class="task-label">Pending</span> 3.2 Add the signed-URL cache with the half-lifetime reuse rule and unit tests with a fake clock</li>
+<li class="task"><span class="task-label">Pending</span> 3.3 Add <code>PUT</code> and <code>DELETE /wishlists/{id}/items/{itemId}/image</code>: authorize first, size cap, content sniff, declared-type match, <code>DecodeConfig</code> and dimension cap, upload semaphore, per-route read deadline and context, object write then database update then old-object delete, rollback on failure</li>
+<li class="task"><span class="task-label">Pending</span> 3.4 Resolve <code>image_path</code> to a signed <code>image_url</code> and add <code>image_uploaded</code> in every item serialization path (list, get, shared, add, update, claim); strip <code>image_path</code>; null the URL and log if signing fails; measure a list of 50 uploaded items</li>
+<li class="task"><span class="task-label">Pending</span> 3.5 Enforce the single-image-source rule in the item update handler (422 when <code>image_path</code> is set) and in upload (409 when <code>image_url</code> is set)</li>
+<li class="task"><span class="task-label">Pending</span> 3.6 Delete stored objects on item delete and wishlist delete, best-effort and logged</li>
+<li class="task"><span class="task-label">Pending</span> 3.7 Add unit tests for each spec scenario with the fake (401, 403/404, 409, 413, 415, 422, 503, replace, remove, cleanup, signing failure) and extend the contract suite to cover upload, display and removal</li>
+<li class="task"><span class="task-label">Pending</span> 3.8 Document the endpoints, limits and <code>GCS_BUCKET</code> in <code>api/README.md</code></li>
+</ul>
+<h3>4. Frontend</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 4.1 Add <code>uploadItemImage</code> and <code>deleteItemImage</code> to <code>src/utils/api.ts</code> with typed errors for the new statuses</li>
+<li class="task"><span class="task-label">Pending</span> 4.2 Add the file chooser, browser-side type and size check, preview and remove/replace controls to <code>WishlistItemDialog</code>, shown only when the item has no external image</li>
+<li class="task"><span class="task-label">Pending</span> 4.3 Run create then upload in <code>WishlistView.handleAddItem</code>, keep the item on upload failure and show the cause</li>
+<li class="task"><span class="task-label">Pending</span> 4.4 Stop the edit form sending an unchanged <code>image_url</code> for an item with an uploaded image</li>
+<li class="task"><span class="task-label">Pending</span> 4.5 Add component tests for the dialog and the add/edit flows; extend the Playwright tests with a fixture image</li>
+<li class="task"><span class="task-label">Pending</span> 4.6 Run <code>pnpm test</code>, <code>pnpm build</code> and <code>pnpm typecheck</code> and confirm no new diagnostics against the baseline</li>
+</ul>
+<h3>5. Rollout (each step needs the owner&#x27;s separate approval)</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 5.1 Create the bucket (<code>us-central1</code>, public access prevention enforced, uniform bucket-level access) and grant the Cloud Run service account the two scoped roles</li>
+<li class="task"><span class="task-label">Pending</span> 5.2 Apply the migration to production</li>
+<li class="task"><span class="task-label">Pending</span> 5.3 Set <code>GCS_BUCKET</code> and deploy the API, then the frontend, using the existing deploy workflow</li>
+<li class="task"><span class="task-label">Pending</span> 5.4 Verify in production with a disposable list: upload, view as visitor through the share link, replace, remove, confirm the plain bucket URL is denied and <code>image_path</code> is absent from responses</li>
+<li class="task"><span class="task-label">Pending</span> 5.5 Record the rollback target and the observed signing latency</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

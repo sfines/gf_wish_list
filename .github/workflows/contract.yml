@@ -1,0 +1,67 @@
+name: Contract
+
+# The black-box API suite against the sandbox Supabase project and the test
+# bucket. It is separate from CI so the deploy workflow never runs it: it uses
+# Google Cloud and creates users and rows in the sandbox. Runs on develop pushes
+# and by hand only. Authenticates with Workload Identity Federation (no key).
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: API contract (sandbox Supabase and test bucket)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: api
+    env:
+      SUPABASE_URL: ${{ vars.CONTRACT_SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.CONTRACT_SUPABASE_PUBLISHABLE_KEY }}
+      GCS_BUCKET: ${{ vars.CONTRACT_IMAGE_BUCKET }}
+      GCS_SIGNING_SERVICE_ACCOUNT: ${{ vars.CONTRACT_GCP_SERVICE_ACCOUNT }}
+      BASE_URL: http://127.0.0.1:18080
+      CONTRACT_IMAGES: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CONTRACT_GCP_SERVICE_ACCOUNT }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      # Start the API built from this commit, wait for it, run the suite, stop it.
+      - name: Run contract suite
+        run: |
+          for v in SUPABASE_URL SUPABASE_ANON_KEY GCS_BUCKET GCS_SIGNING_SERVICE_ACCOUNT; do
+            [ -n "${!v:-}" ] || { echo "::error::$v is not set; check the CONTRACT_* variables and secret in repository settings"; exit 1; }
+          done
+          go build -trimpath -o "$RUNNER_TEMP/server" ./cmd/server
+          PORT=18080 "$RUNNER_TEMP/server" > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 50); do
+            curl -fs http://127.0.0.1:18080/health >/dev/null 2>&1 && break
+            kill -0 "$pid" 2>/dev/null || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+            sleep 0.2
+          done
+          status=0
+          go test ./contract/ -count=1 -v || status=$?
+          kill "$pid" 2>/dev/null || true
+          if [ "$status" -ne 0 ]; then cat "$RUNNER_TEMP/server.log"; fi
+          exit "$status"

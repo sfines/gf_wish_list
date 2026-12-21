@@ -58,6 +58,139 @@ The <code>refactor-api-to-go</code> checklist still has three open items: deploy
 <li><strong>Observation window:</strong> The project owner confirms the duration. Recommended: seven consecutive days from the first recorded production acceptance, with complete logs, no unexpected application traffic to the legacy endpoints, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it.</li>
 <li><strong>Region changes:</strong> Keep the deployed service locations unless the comparison shows a repeatable improvement and the maintainer explicitly approves moving the API. Recommended: use <code>us-west2</code> as the candidate baseline and <code>us-west1</code> as the comparison; do not move <code>wishlist-app</code> as part of that decision.</li>
 </ul>
+<h3>Generate a reply with your decisions</h3>
+<p id="form-help">Choose an answer for each open item, then copy the prompt into your OpenCode conversation. Recommended choices are preselected. This form runs locally in your browser; it does not send anything, deploy anything, or grant production approval.</p>
+<style>
+  .decision-form { display:grid; gap:.9rem; }
+  .decision-form fieldset { min-width:0; margin:0; padding:.75rem 1rem 1rem; border:1px solid var(--line); border-radius:.65rem; }
+  .decision-form legend, .decision-form label { font-weight:650; }
+  .decision-form label { display:block; }
+  .decision-form select, .decision-form input, .decision-form textarea { display:block; width:100%; font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--muted); border-radius:.35rem; padding:.5rem; margin:.25rem 0 .65rem; }
+  .decision-form input[type=number] { width:8rem; }
+  .decision-form textarea { resize:vertical; }
+  .decision-form button { font:inherit; font-weight:650; cursor:pointer; color:var(--accent); background:var(--soft); border:1px solid var(--muted); border-radius:.35rem; padding:.55rem .8rem; }
+  .decision-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+  .decision-form [hidden] { display:none; }
+  .decision-form fieldset p { margin:.25rem 0; }
+</style>
+<form id="decision-form" class="decision-form" aria-describedby="form-help">
+  <fieldset>
+    <legend>1. Test environment</legend>
+    <label for="test-environment">Which isolated Supabase project should the plan use?</label>
+    <select id="test-environment">
+      <option value="reuse">Reuse an approved sandbox if suitable (recommended)</option>
+      <option value="plan">Plan a new isolated sandbox for my approval</option>
+      <option value="pause">Leave the sandbox undecided and pause candidate testing</option>
+    </select>
+    <label for="sandbox">Sandbox name or project reference (optional)</label>
+    <input id="sandbox" type="text" maxlength="120" autocomplete="off" spellcheck="false" aria-describedby="sandbox-help">
+    <p id="sandbox-help">Use an identifier only. Do not enter API keys, passwords, tokens, or test account details.</p>
+  </fieldset>
+  <fieldset>
+    <legend>2. Observation window</legend>
+    <label for="observation">How long should production be stable before retirement is considered?</label>
+    <select id="observation">
+      <option value="recommended">7 consecutive days (recommended)</option>
+      <option value="custom">Set a different number of days</option>
+      <option value="pause">Leave the duration undecided; do not retire anything</option>
+    </select>
+    <div id="custom-window" hidden>
+      <label for="observation-days">Consecutive days</label>
+      <input id="observation-days" type="number" min="1" step="1" disabled>
+    </div>
+    <p>The clock starts after recorded production acceptance, not after a successful deployment.</p>
+  </fieldset>
+  <fieldset>
+    <legend>3. Cloud Run API region</legend>
+    <label for="region-choice">What should happen after the latency comparison?</label>
+    <select id="region-choice">
+      <option value="recommend">Keep the deployment as-is; bring me a recommendation only if the comparison shows a repeatable improvement (recommended)</option>
+      <option value="stay">Keep the current region for this change, regardless of the comparison</option>
+      <option value="pause">Leave any region decision open and do not move the API</option>
+    </select>
+    <p>Compare <code>us-west2</code> with <code>us-west1</code> only if legacy Auth verification still makes the round trip. The frontend does not move.</p>
+  </fieldset>
+  <details>
+    <summary>Approvals that come later</summary>
+    <p>You are the sole approver. The assistant must come back to you before any needed production prerequisite migration or traffic change, any API region move, and the separate retirement of the two Edge Functions and their KV table. Retirement still requires acceptance, the observation window, and tested recovery. Generating or copying the prompt does not grant any of those approvals.</p>
+  </details>
+  <div class="decision-actions">
+    <button type="submit">Generate prompt</button>
+    <button id="copy-prompt" type="button" disabled>Copy prompt</button>
+  </div>
+  <div id="prompt-result" hidden>
+    <label for="review-prompt">Prompt to paste into OpenCode</label>
+    <textarea id="review-prompt" rows="12" readonly></textarea>
+  </div>
+  <p id="form-status" role="status"></p>
+</form>
+<noscript><p>JavaScript is disabled. Use the decision list above to write your reply manually.</p></noscript>
+<script>
+(() => {
+  const form = document.getElementById('decision-form');
+  const get = id => document.getElementById(id);
+  const observation = get('observation');
+  const days = get('observation-days');
+  const result = get('prompt-result');
+  const output = get('review-prompt');
+  const copy = get('copy-prompt');
+  const status = get('form-status');
+  const sandboxChoices = {
+    reuse: 'Reuse an approved isolated Supabase sandbox in the same region if suitable; if none is available, stop and ask me before provisioning one.',
+    plan: 'Propose a new isolated Supabase sandbox in the same region and wait for my approval before provisioning.',
+    pause: 'Leave the isolated Supabase sandbox undecided and pause candidate testing until I choose one.'
+  };
+  const regionChoices = {
+    recommend: 'Keep the deployed API region. Bring me a recommendation for a move only if the comparison shows a repeatable improvement; wait for separate approval.',
+    stay: 'Keep the deployed API region for this change regardless of the comparison result.',
+    pause: 'Leave the region decision open. Do not move the API.'
+  };
+  form.addEventListener('input', () => {
+    const custom = observation.value === 'custom';
+    get('custom-window').hidden = !custom;
+    days.disabled = !custom;
+    days.required = custom;
+    if (!result.hidden) {
+      result.hidden = true;
+      copy.disabled = true;
+      status.textContent = 'Choices changed. Generate a new prompt to copy.';
+    }
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const sandbox = get('sandbox').value.trim();
+    const windowDecision = observation.value === 'pause'
+      ? 'Leave the duration undecided and do not retire the legacy services or table until I confirm it.'
+      : `Require ${observation.value === 'custom' ? days.valueAsNumber : 7} consecutive stable day(s) from recorded production acceptance. Preserve the existing reset conditions and retirement gates.`;
+    output.value = [
+      'Record these review decisions in the OpenSpec change `complete-go-api-migration` and regenerate its HTML review:',
+      '',
+      `1. Test environment: ${sandboxChoices[get('test-environment').value]}${sandbox ? ` Sandbox identifier noted: ${sandbox}.` : ''} Use disposable data, change no production Auth settings, and use controlled accounts for production browser checks.`,
+      `2. Observation window: ${windowDecision}`,
+      `3. API region: ${regionChoices[get('region-choice').value]} Compare us-west2 and us-west1 if the legacy Auth round trip still applies; do not move the frontend.`,
+      '',
+      'Confirmed context: This is a full cutover, there are no legacy API consumers, and I am the sole developer and project owner. No team sign-off is required.',
+      '',
+      'Planning only. This is not approval to provision infrastructure, run the migration, deploy, shift traffic, move regions, delete functions, or drop the table. Ask me separately at the relevant approval gates.'
+    ].join('\n');
+    result.hidden = false;
+    copy.disabled = false;
+    output.focus();
+    status.textContent = 'Prompt ready to copy.';
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(output.value);
+      status.textContent = 'Prompt copied.';
+    } catch {
+      output.focus();
+      output.select();
+      status.textContent = 'Prompt selected. Use your browser’s Copy command.';
+    }
+  });
+})();
+</script>
+
 </section>
 <section id="why" aria-labelledby="why-heading"><h2 id="why-heading">Why</h2>
 <p>

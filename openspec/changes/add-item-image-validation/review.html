@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest c648511aa4bf60260940eef3e194fe9126446247b65fe16b00ff00958c392f0a. -->
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest 0714849b12f46d06e922ad1546f924910585784fe65fbe56d36848751e94611b. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -186,10 +186,10 @@ The system SHALL provide alternative text for a rendered item image.
 <section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks and mitigations; migration and rollback</h2>
 <h3>Risks and mitigations</h3>
 <ul>
-<li><strong>Placeholder size can differ from the image size.</strong> The placeholder fills its parent rather than receiving the caller&#x27;s style, so in <code>WishlistView</code> it is not guaranteed to occupy the same 100 × 100 px square, and the row can shift when an image fails. → The spec does not require a fixed placeholder size; passing the size to the placeholder is a small follow-up if layout stability matters.</li>
+<li><strong>Placeholder size can differ from the image size.</strong> The placeholder fills its parent rather than receiving the caller&#x27;s style, so in <code>WishlistView</code> it is not guaranteed to occupy the same 100 × 100 px square, and the row can shift when an image fails. → The spec does not require a fixed placeholder size; matching the preview size is tracked as task 2.1.</li>
 <li><strong>The placeholder has no accessible name.</strong> Only a rendered image gets <code>alt</code>; the “No Image” text is visible but not tied to the item title. → Acceptable under the current spec; revisit with the accessibility requirement if needed.</li>
 <li><strong>External images can be slow or blocked.</strong> Item images are loaded directly from third-party hosts, so a host that is down or blocks hotlinking produces the placeholder. → This is the intended degradation; storing image copies is out of scope.</li>
-<li><strong>Test coverage is thinner than the historical task list implies.</strong> No unit test exercises <code>ImageWithFallback</code> directly and no screenshot-based visual regression tests exist, although historical task 1.5 is checked. Behavior is covered indirectly by component and Playwright tests. → Add focused tests for the missing-URL, load-error, retry-on-new-URL, and alt-text cases before relying on this as a regression guard.</li>
+<li><strong>Test coverage is thinner than the historical task list implies.</strong> No unit test exercises <code>ImageWithFallback</code> directly and no screenshot-based visual regression tests exist, although historical task 1.5 is checked. Behavior is covered indirectly by component and Playwright tests. → Focused tests for the missing-URL, load-error, retry-on-new-URL, and alt-text cases are tracked as task 2.2.</li>
 </ul>
 <h3>Migration and rollback</h3>
 <p>
@@ -197,13 +197,18 @@ Not applicable: the behavior is already implemented and deployed with the fronte
 </p>
 </section>
 <section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
-<p>5 of 5 tasks complete.</p>
+<p>5 of 7 tasks complete.</p>
 <ul>
 <li class="task"><span class="task-label">Done</span> 1.1 Verify OG image fetching works when adding items with URLs</li>
 <li class="task"><span class="task-label">Done</span> 1.2 Ensure image container displays correctly for items with ogImageUrl</li>
 <li class="task"><span class="task-label">Done</span> 1.3 Validate fallback behavior when image fails to load</li>
 <li class="task"><span class="task-label">Done</span> 1.4 Confirm items without images display properly without image container</li>
 <li class="task"><span class="task-label">Done</span> 1.5 Add visual regression tests for image display scenarios</li>
+</ul>
+<h3>2. Follow-up hardening (gaps found when backfilling design.md)</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 2.1 Keep the “No Image” placeholder the same size as the image preview: apply the caller&#x27;s sizing (or wrap the placeholder in a sized container) in <code>src/components/figma/ImageWithFallback.tsx</code>. Verify with a test or measured layout that a wishlist row does not shift when an image fails to load or has no URL, and that the carousel still renders at its own size.</li>
+<li class="task"><span class="task-label">Pending</span> 2.2 Add focused unit tests for <code>ImageWithFallback</code> covering: no <code>src</code> shows the placeholder, a load error swaps the image for the placeholder and logs the failure, a new <code>src</code> clears the error and retries the image, and alt text uses the item title with the &quot;Item preview&quot; fallback. Verify <code>pnpm test</code> passes and each new test fails when the corresponding behavior is broken.</li>
 </ul>
 </section>
 </main>

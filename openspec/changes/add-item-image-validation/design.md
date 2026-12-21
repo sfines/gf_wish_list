@@ -25,10 +25,10 @@ None. The decisions below describe existing behavior already reconciled in the d
 
 ## Risks / Trade-offs
 
-- **Placeholder size can differ from the image size.** The placeholder fills its parent rather than receiving the caller's style, so in `WishlistView` it is not guaranteed to occupy the same 100 × 100 px square, and the row can shift when an image fails. → The spec does not require a fixed placeholder size; passing the size to the placeholder is a small follow-up if layout stability matters.
+- **Placeholder size can differ from the image size.** The placeholder fills its parent rather than receiving the caller's style, so in `WishlistView` it is not guaranteed to occupy the same 100 × 100 px square, and the row can shift when an image fails. → The spec does not require a fixed placeholder size; matching the preview size is tracked as task 2.1.
 - **The placeholder has no accessible name.** Only a rendered image gets `alt`; the “No Image” text is visible but not tied to the item title. → Acceptable under the current spec; revisit with the accessibility requirement if needed.
 - **External images can be slow or blocked.** Item images are loaded directly from third-party hosts, so a host that is down or blocks hotlinking produces the placeholder. → This is the intended degradation; storing image copies is out of scope.
-- **Test coverage is thinner than the historical task list implies.** No unit test exercises `ImageWithFallback` directly and no screenshot-based visual regression tests exist, although historical task 1.5 is checked. Behavior is covered indirectly by component and Playwright tests. → Add focused tests for the missing-URL, load-error, retry-on-new-URL, and alt-text cases before relying on this as a regression guard.
+- **Test coverage is thinner than the historical task list implies.** No unit test exercises `ImageWithFallback` directly and no screenshot-based visual regression tests exist, although historical task 1.5 is checked. Behavior is covered indirectly by component and Playwright tests. → Focused tests for the missing-URL, load-error, retry-on-new-URL, and alt-text cases are tracked as task 2.2.
 
 ## Migration Plan
 

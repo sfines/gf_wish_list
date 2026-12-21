@@ -1,0 +1,377 @@
+<!doctype html>
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest e34615693e27bf7c90db7972cb8d3ed0c0ccacc5ac82faefd042cc72ae3c52d7. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Apply Supabase migrations before Cloud Run deployment | OpenSpec review</title>
+<style>
+  :root { color-scheme: light dark; --base:#f4f7fc; --panel:#fff; --ink:#182339; --muted:#465978; --line:#d2dae9; --accent:#1849a9; --soft:#eaf1ff; --alert:#a32119; --alert-bg:#ffebe8; }
+  @media (prefers-color-scheme: dark) { :root { --base:#101724; --panel:#182335; --ink:#eaf0ff; --muted:#bac8e4; --line:#3a4a66; --accent:#a9c5ff; --soft:#202f49; --alert:#ffd1ca; --alert-bg:#562821; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:1rem/1.6 system-ui,sans-serif; background:var(--base); color:var(--ink); overflow-wrap:anywhere; }
+  main { width:min(100% - 2rem, 65rem); margin:1.5rem auto 3rem; }
+  header, section { margin-block:1rem; padding:clamp(1rem,4vw,2rem); background:var(--panel); border:1px solid var(--line); border-radius:1rem; }
+  header, #decisions { border-top:4px solid var(--accent); }
+  h1,h2,h3,h4 { line-height:1.25; }
+  h1,h2 { margin:0 0 .65em; }
+  h1 { font-size:clamp(1.9rem,6vw,3rem); }
+  h3 { margin-top:1.65rem; }
+  p { max-width:78ch; }
+  ul,ol { padding-inline-start:1.35rem; }
+  li + li { margin-top:.55rem; }
+  a { color:var(--accent); }
+  code,pre { font:0.93em ui-monospace,monospace; }
+  code { background:var(--soft); padding:.13em .29em; border-radius:.24em; }
+  pre { max-width:100%; overflow:auto; padding:.8rem; }
+  .meta,.task-label { color:var(--muted); }
+  .breaking { color:var(--alert); background:var(--alert-bg); padding:.15em .35em; border-radius:.3em; }
+  .task-label { font-size:.78em; font-weight:650; background:var(--soft); padding:.12em .35em; border-radius:.25em; }
+  nav ul { display:flex; flex-wrap:wrap; column-gap:1.3rem; padding:0; list-style:none; }
+  nav li + li { margin-top:0; }
+  .diagram { max-width:100%; overflow-x:auto; border-radius:.6rem; border:1px solid var(--line); background:var(--soft); }
+  .diagram pre { margin:0; min-width:36rem; }
+  details { margin:.4rem 0 1.2rem; }
+  summary { cursor:pointer; color:var(--accent); }
+</style>
+<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+  });
+</script>
+</head>
+<body>
+<main>
+<header>
+<h1>Apply Supabase migrations before Cloud Run deployment</h1>
+<p class="meta"><code>gate-cloud-run-deploys-on-supabase-migrations</code> · Strict validation passed · Generated 2026-12-20</p>
+<p>
+Production item claims returned 500 because the Go API shipped before its <code>claim_item</code> migration was applied. The owner-authorized repair applied only <code>20261130000000_claim_item_and_uuid_defaults.sql</code>; future releases need a deployment gate that prevents code from going live before its approved database migrations.
+</p>
+<nav aria-label="Source documents"><ul><li><a href="./proposal.md">proposal.md</a></li><li><a href="./design.md">design.md</a></li><li><a href="./tasks.md">tasks.md</a></li><li><a href="./specs/supabase-release-migrations/spec.md">spec.md</a></li></ul></nav>
+</header>
+<section id="decisions" aria-labelledby="decisions-heading"><h2 id="decisions-heading">Decisions needed</h2>
+<ul>
+<li><strong>CI migration credential:</strong> Confirm an owner-approved identity can reach the production migration ledger and apply approved migrations without granting network-ban administration. Recommended: use a narrowly scoped Supabase credential confined to the protected migration job, with no runtime access, and rehearse its permissions against the approved isolated Supabase sandbox. If unavailable, stop and ask before creating or broadening access.</li>
+<li><strong>Production approval entry point:</strong> Recommended: use the existing owner-operated GitHub workflow with an explicit dispatch for the exact migration preview, and make the manual script delegate production releases to it. If that entry point cannot be secured for the sole owner, keep migration-bearing production releases blocked rather than require a second person or fall back to an unattended push.</li>
+</ul>
+<h3>Generate a reply with your decisions</h3>
+<p id="review-options">The recommended choices are preselected. The form generates a local prompt for OpenCode; it does not grant approval, create credentials, or run a deployment.</p>
+<style>
+  .decision-form { display:grid; gap:.75rem; }
+  .decision-form label { font-weight:650; }
+  .decision-form select, .decision-form textarea { width:100%; min-width:0; box-sizing:border-box; color:var(--ink); background:var(--panel); border:1px solid var(--muted); padding:.55rem; font:inherit; border-radius:.4rem; }
+  .decision-form textarea { resize:vertical; }
+  .decision-form button { font:inherit; color:var(--accent); background:var(--soft); border:1px solid var(--muted); border-radius:.4rem; padding:.5rem .75rem; }
+  .decision-actions { display:flex; gap:.55rem; flex-wrap:wrap; }
+</style>
+<form class="decision-form" id="decision-form" aria-describedby="review-options">
+  <label for="credential-choice">1. Deployment credential</label>
+  <select id="credential-choice">
+    <option value="scoped">Plan a narrowly scoped Supabase deployment credential (recommended)</option>
+    <option value="defer">Defer the credential decision and keep activation blocked</option>
+  </select>
+  <label for="entry-choice">2. Production approval entry point</label>
+  <select id="entry-choice">
+    <option value="dispatch">Use an explicit owner-run GitHub dispatch; have the manual script delegate (recommended)</option>
+    <option value="defer">Leave the entry point undecided; do not enable production migration apply</option>
+  </select>
+  <div class="decision-actions">
+    <button type="submit">Generate prompt</button>
+    <button id="copy-options" type="button" disabled>Copy prompt</button>
+  </div>
+  <div id="options-result" hidden>
+    <label for="decision-prompt">Prompt to paste into OpenCode</label>
+    <textarea id="decision-prompt" rows="9" readonly></textarea>
+  </div>
+  <p id="options-status" role="status"></p>
+</form>
+<noscript><p>JavaScript is disabled; use the decision list above to write your reply.</p></noscript>
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const form = get('decision-form');
+  const output = get('decision-prompt');
+  const result = get('options-result');
+  const copy = get('copy-options');
+  const status = get('options-status');
+  form.addEventListener('input', () => {
+    if (result.hidden) return;
+    result.hidden = true;
+    copy.disabled = true;
+    status.textContent = 'Choices changed. Generate a new prompt to copy.';
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const credential = get('credential-choice').value === 'scoped'
+      ? 'Plan a scoped deployment-only Supabase credential without network-ban administration, and rehearse it in the approved sandbox. Ask before creating or broadening any access.'
+      : 'Leave the deployment credential undecided and block production activation.';
+    const entry = get('entry-choice').value === 'dispatch'
+      ? 'Use an explicit owner-run GitHub dispatch for the exact project, release commit, and ordered migration set. Have the manual production script delegate. Block apply if the entry point cannot be secured for the sole owner.'
+      : 'Leave the approval entry point undecided and keep production migration apply disabled.';
+    output.value = [
+      'Record these review decisions in OpenSpec change `gate-cloud-run-deploys-on-supabase-migrations` and regenerate the HTML review:', '',
+      `1. Deployment credential: ${credential}`,
+      `2. Production approval entry point: ${entry}`, '',
+      'Planning only. This is not approval to create credentials, apply migrations, deploy, or retire legacy resources.'
+    ].join('\n');
+    result.hidden = false;
+    copy.disabled = false;
+    output.focus();
+    status.textContent = 'Prompt ready to copy.';
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(output.value);
+      status.textContent = 'Prompt copied.';
+    } catch {
+      output.focus();
+      output.select();
+      status.textContent = 'Prompt selected. Use your browser’s Copy command.';
+    }
+  });
+})();
+</script>
+
+</section>
+<section id="why" aria-labelledby="why-heading"><h2 id="why-heading">Why</h2>
+<p>
+Production item claims returned 500 because the Go API shipped before its <code>claim_item</code> migration was applied. The owner-authorized repair applied only <code>20261130000000_claim_item_and_uuid_defaults.sql</code>; future releases need a deployment gate that prevents code from going live before its approved database migrations.
+</p>
+</section>
+<section id="changes" aria-labelledby="changes-heading"><h2 id="changes-heading">What changes</h2>
+<ul>
+<li>Make the manual API deploy script and the production GitHub Actions workflow use the same migration gate. Verify the explicit Supabase project and preview the release&#x27;s pending migrations before either Cloud Run service is deployed.</li>
+<li>Apply pending migrations in order only after the project owner approves the exact target, release commit, and file list. An already-current database proceeds with no database writes; a migration-bearing push to <code>main</code> previews and waits for approval instead of applying unreviewed SQL.</li>
+<li>Stop before deploying if credentials, target, history, preview, approval, application, or post-apply verification fails. Keep production database credentials in the deployment step, never in Cloud Run or the frontend.</li>
+<li>Reconcile the two previously applied migrations missing from the checkout, using their original history and testing clean replay. Do not automatically repair remote history, bypass the gate, or use app deployment to approve the legacy KV table drop.</li>
+<li><strong class="breaking">BREAKING (deployment procedure only):</strong> A release with pending migrations now requires approval of the exact pending set, and a release cannot proceed on an unverified database. The public API and frontend contract do not change.</li>
+</ul>
+</section>
+<section id="impact" aria-labelledby="impact-heading"><h2 id="impact-heading">Impact</h2>
+<h3>New Capabilities</h3>
+<ul>
+<li><code>supabase-release-migrations</code>: verifies schema readiness and applies only approved Supabase migrations before a Cloud Run release.</li>
+</ul>
+<h3>Modified Capabilities</h3>
+<ul>
+<li>None. The Go migration follow-up still owns product acceptance, the seven-day observation period, and separately approved legacy retirement.</li>
+</ul>
+<ul>
+<li><strong>Files:</strong> <code>.github/workflows/deploy-cloud-run.yml</code>, <code>api/deploy-cloud-run.sh</code>, a production-target guard in the frontend-only <code>deploy-cloud-run.sh</code>, a shared migration gate and tests, release documentation, and the two historical files under <code>supabase/migrations/</code> once reconciled.</li>
+<li><strong>Infrastructure:</strong> GitHub Actions, the owner-operated manual deploy path, Supabase migration history, and the existing <code>wishlist-api</code> and <code>wishlist-app</code> Cloud Run services. No production region changes.</li>
+<li><strong>Credentials:</strong> A scoped Supabase deployment credential in the protected CI environment and equivalent owner access for manual runs. No changes to the API&#x27;s public anon key or runtime privileges.</li>
+</ul>
+</section>
+<section id="diagrams" aria-labelledby="diagrams-heading"><h2 id="diagrams-heading">Diagrams</h2>
+<h3>Architecture: current and proposed gate</h3>
+<div class="diagram"><pre class="mermaid">flowchart TB
+  subgraph Current[&quot;Current release paths&quot;]
+    CI[&quot;GitHub Actions and CI&quot;] --&gt; API[&quot;Deploy wishlist-api&quot;] --&gt; Web[&quot;Deploy wishlist-app&quot;]
+    Script[&quot;Manual API script&quot;] --&gt; Build[&quot;Cloud Build&quot;] --&gt; API
+    DB[&quot;Supabase migration ledger&quot;]
+  end
+  subgraph Proposed[&quot;Proposed production release path&quot;]
+    Push[&quot;Main push or owner dispatch&quot;] --&gt; Release[&quot;One production workflow&quot;]
+    Manual[&quot;Manual API script&quot;] --&gt; Release
+    Release --&gt; Gate[&quot;New migration gate&quot;]
+    Gate --&gt; Ledger[&quot;Supabase migration ledger&quot;]
+    Gate --&gt;|&quot;Verified schema&quot;| Go[&quot;Deploy wishlist-api&quot;] --&gt; App[&quot;Deploy wishlist-app&quot;]
+  end
+  classDef changed fill:#dbeafe,stroke:#1d4ed8,color:#172554
+  class Manual,Gate,Release changed</pre></div>
+<details><summary>Diagram source</summary><pre>flowchart TB
+  subgraph Current[&quot;Current release paths&quot;]
+    CI[&quot;GitHub Actions and CI&quot;] --&gt; API[&quot;Deploy wishlist-api&quot;] --&gt; Web[&quot;Deploy wishlist-app&quot;]
+    Script[&quot;Manual API script&quot;] --&gt; Build[&quot;Cloud Build&quot;] --&gt; API
+    DB[&quot;Supabase migration ledger&quot;]
+  end
+  subgraph Proposed[&quot;Proposed production release path&quot;]
+    Push[&quot;Main push or owner dispatch&quot;] --&gt; Release[&quot;One production workflow&quot;]
+    Manual[&quot;Manual API script&quot;] --&gt; Release
+    Release --&gt; Gate[&quot;New migration gate&quot;]
+    Gate --&gt; Ledger[&quot;Supabase migration ledger&quot;]
+    Gate --&gt;|&quot;Verified schema&quot;| Go[&quot;Deploy wishlist-api&quot;] --&gt; App[&quot;Deploy wishlist-app&quot;]
+  end
+  classDef changed fill:#dbeafe,stroke:#1d4ed8,color:#172554
+  class Manual,Gate,Release changed</pre></details>
+<h3>Sequence: preview and apply before release</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor O as Owner
+  participant W as &quot;Production workflow&quot;
+  participant G as &quot;Migration gate&quot;
+  participant D as &quot;Supabase Postgres&quot;
+  participant A as &quot;Cloud Run services&quot;
+  W-&gt;&gt;G: Pass tested release commit and target
+  G-&gt;&gt;D: Preview pending migrations
+  D--&gt;&gt;G: Return history and pending set
+  alt Pending compatible migrations
+    G--&gt;&gt;O: Report target, commit and ordered files
+    O-&gt;&gt;W: Approve exact preview by dispatch
+    W-&gt;&gt;G: Verify source and repeat preview
+    G-&gt;&gt;D: Apply approved matching set only
+    G-&gt;&gt;D: Verify ledger and empty preview
+  else No pending migrations
+    G-&gt;&gt;G: Continue without database writes
+  end
+  G--&gt;&gt;W: Report verified schema or stop
+  opt Verified schema
+    W-&gt;&gt;A: Deploy API, then frontend
+  end</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor O as Owner
+  participant W as &quot;Production workflow&quot;
+  participant G as &quot;Migration gate&quot;
+  participant D as &quot;Supabase Postgres&quot;
+  participant A as &quot;Cloud Run services&quot;
+  W-&gt;&gt;G: Pass tested release commit and target
+  G-&gt;&gt;D: Preview pending migrations
+  D--&gt;&gt;G: Return history and pending set
+  alt Pending compatible migrations
+    G--&gt;&gt;O: Report target, commit and ordered files
+    O-&gt;&gt;W: Approve exact preview by dispatch
+    W-&gt;&gt;G: Verify source and repeat preview
+    G-&gt;&gt;D: Apply approved matching set only
+    G-&gt;&gt;D: Verify ledger and empty preview
+  else No pending migrations
+    G-&gt;&gt;G: Continue without database writes
+  end
+  G--&gt;&gt;W: Report verified schema or stop
+  opt Verified schema
+    W-&gt;&gt;A: Deploy API, then frontend
+  end</pre></details>
+<h3>State: release gate outcomes</h3>
+<div class="diagram"><pre class="mermaid">stateDiagram-v2
+  [*] --&gt; Preview
+  Preview --&gt; Blocked: Preview or history invalid
+  Preview --&gt; Verified: No pending migrations
+  Preview --&gt; AwaitingOwner: Pending migrations
+  AwaitingOwner --&gt; Recheck: Owner approves exact set
+  Recheck --&gt; Blocked: Scope changed
+  Recheck --&gt; Apply: Preview matches
+  Apply --&gt; Blocked: Apply or verification fails
+  Apply --&gt; Verified: Ledger and preview verified
+  Verified --&gt; Deploy: API then frontend
+  Deploy --&gt; [*]
+  Blocked --&gt; [*]</pre></div>
+<details><summary>Diagram source</summary><pre>stateDiagram-v2
+  [*] --&gt; Preview
+  Preview --&gt; Blocked: Preview or history invalid
+  Preview --&gt; Verified: No pending migrations
+  Preview --&gt; AwaitingOwner: Pending migrations
+  AwaitingOwner --&gt; Recheck: Owner approves exact set
+  Recheck --&gt; Blocked: Scope changed
+  Recheck --&gt; Apply: Preview matches
+  Apply --&gt; Blocked: Apply or verification fails
+  Apply --&gt; Verified: Ledger and preview verified
+  Verified --&gt; Deploy: API then frontend
+  Deploy --&gt; [*]
+  Blocked --&gt; [*]</pre></details>
+<p>
+<strong>ER diagram omitted:</strong> No application data model, query, or authorization policy changes. The gate uses the Supabase-managed migration ledger, not a schema owned by this repository.
+</p>
+<p>
+<strong>Class diagram omitted:</strong> The proposal introduces deployment scripts and workflow steps, not application types or modules.
+</p>
+</section>
+<section id="requirements" aria-labelledby="requirements-heading"><h2 id="requirements-heading">Requirements</h2>
+<h3><code>supabase-release-migrations</code></h3>
+<h3>Purpose</h3>
+<p>
+Ensure Cloud Run releases use a verified Supabase schema by previewing and applying approved migrations before either service moves to a new release.
+</p>
+<h3>ADDED Requirements</h3>
+<h3>Requirement: Verify the target and pending migrations</h3>
+<p>
+Both production deployment paths SHALL resolve the same explicit Supabase project used by the release and produce a migration preview for the exact release source. An invalid target, unavailable preview, or unresolved migration history mismatch SHALL block deployment.
+</p>
+<h4>Scenario: Production history contains a version missing locally</h4>
+<ul>
+<li><strong>WHEN</strong> the approved production database records a migration version not represented in the release source</li>
+<li><strong>THEN</strong> the gate reports the mismatch and stops without changing migration history or deploying either service</li>
+</ul>
+<h4>Scenario: Database already current</h4>
+<ul>
+<li><strong>WHEN</strong> the verified preview reports no pending migrations</li>
+<li><strong>THEN</strong> the release may proceed through its existing deployment checks without writing to the database</li>
+</ul>
+<h3>Requirement: Apply only the approved pending set before deployment</h3>
+<p>
+A release with pending migrations SHALL NOT deploy until the project owner approves the exact production target, immutable release source and ordered migration set. The gate SHALL recheck the preview immediately before applying the approved files, verify the outcome, and release the Cloud Run jobs only if the intended schema is current.
+</p>
+<h4>Scenario: Approved migrations apply successfully</h4>
+<ul>
+<li><strong>WHEN</strong> the owner approves a release-compatible pending set and the rechecked preview matches that approval</li>
+<li><strong>THEN</strong> the gate applies the migrations in order, verifies that the approved versions are recorded and no migrations remain pending, then permits deployment</li>
+</ul>
+<h4>Scenario: Plan changes or application fails</h4>
+<ul>
+<li><strong>WHEN</strong> the target, commit, pending set or migration content has changed, or application or verification fails</li>
+<li><strong>THEN</strong> neither Cloud Run service deploys, the gate reports the last confirmed stage, and any further database write requires a fresh verified plan and approval</li>
+</ul>
+<h4>Scenario: Migration requires a separate maintenance window</h4>
+<ul>
+<li><strong>WHEN</strong> the pending set contains a migration the owner has not approved as compatible with the currently serving revision, including destructive legacy cleanup</li>
+<li><strong>THEN</strong> the standard release gate does not apply that set or deploy against it, and reports that a separately approved maintenance procedure is required</li>
+</ul>
+<h3>Requirement: Keep migration access out of runtime and unrelated changes</h3>
+<p>
+Migration access SHALL be restricted to the authorized deployment context. Standard release migrations SHALL NOT update Vault data, apply seeds or extra roles, repair remote history automatically, or change Cloud Run regions. Credential values SHALL NOT be published in build output, release artifacts, or runtime settings.
+</p>
+<h4>Scenario: Authorized production migration</h4>
+<ul>
+<li><strong>WHEN</strong> the gate applies the approved set</li>
+<li><strong>THEN</strong> the credential is available only to the migration step, and the Go runtime retains its existing public Supabase configuration</li>
+</ul>
+</section>
+<section id="design" aria-labelledby="design-heading"><h2 id="design-heading">Design decisions</h2>
+<ol>
+<li><strong>One production release path.</strong> Use the same gate for CI and the manual script, before deploying the API and therefore before the frontend. Manual production invocation delegates to the GitHub workflow on protected <code>main</code>, using the same serialized release path; non-production script use can invoke the same gate against explicitly selected non-production targets. Verify which project and service the release targets and ensure the configured Supabase API origin matches the explicit database project. Never infer production from the active CLI profile or the script&#x27;s region default. The frontend-only root script must refuse direct production deployment and direct the operator to the shared workflow. Continuing independent production paths would allow schema checks or release ordering to be bypassed.</li>
+<li><strong>Preview, approve and match.</strong> Pin the supported Supabase CLI version and validate its machine-readable target, pending files, and empty role/seed lists, with Vault sync disabled. Run normal CI and prepare the release image before any hosted write. A <code>main</code> push with no pending migrations proceeds without writes; one with pending migrations records the commit, target, ordered migration filenames and preview result, then stops. The owner&#x27;s manual dispatch supplies that exact preview or its explicit identifiers. Restrict nonempty applies to the authenticated owner-approved dispatch on protected <code>main</code>, not any push or generic workflow rerun. Recheck the target, Git commit and pending set immediately before application and fail closed on differences. Require a clean immutable checkout so file contents cannot change under an accepted commit. Do not depend on a GitHub setting that forbids self-review; the project has one owner.</li>
+<li><strong>Execute only release-compatible SQL and verify it.</strong> The owner approves only changes compatible with the still-serving app and all supported rollback revisions. The standard workflow must not approve the separately gated KV drop or other incompatible/destructive SQL; use an explicit maintenance procedure for those, not SQL text heuristics or a force flag. Do not enable seeds, custom roles, Vault sync, network-ban changes, arbitrary SQL or automatic history repair in the gate. Apply the approved set and verify the ledger and a second empty preview before deploying either service. Treat an unexpected remaining or partially applied set as a new incident requiring a fresh preview and approval, not an automatic retry.</li>
+<li><strong>Repair source history, not production history.</strong> Compare the two missing historical versions against their originals from Git (<code>aaa7714</code> and <code>2e13d24</code>) and recorded production history with read-only access. Review replay behavior on a fresh database and an upgrade fixture before deciding how to represent them canonically. The temporary files used for the incident made preview possible, but don&#x27;t prove they can be replayed safely from scratch. If exact restoration is not replayable, stop and request a separately reviewed reconciliation; no placeholder SQL, rewriting applied versions, or automatic reversion of ledger rows.</li>
+</ol>
+</section>
+<section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks and mitigations; migration and rollback</h2>
+<h3>Risks and mitigations</h3>
+<ul>
+<li><strong>A migration is applied but the app deploy fails.</strong> Require backward-compatible changes until the previous release is no longer needed. Keep or restore the last compatible app pair; keep successfully applied history, and use a separately approved forward repair if needed.</li>
+<li><strong>Parallel or changed releases.</strong> Serialize production through the existing workflow and recheck against the same verified commit and target. If an external operator changes the ledger before release, stop on drift and regenerate the preview; do not treat an old approval as reusable.</li>
+<li><strong>Auth or history problems block an otherwise healthy deploy.</strong> Report the target and safely scoped error, never credentials, and leave the current production services running. Reconcile history or credentials rather than automatically repairing or guessing.</li>
+<li><strong>Historical SQL can have data side effects.</strong> Compare original artifacts, prove clean replay and upgrade on disposable fixtures, and confirm production counts the historical versions as already applied before enabling the gate.</li>
+</ul>
+<h3>Migration and rollback</h3>
+<ol>
+<li>Reconcile repository history on the approved isolated sandbox and verify the known production versions with read-only checks. Rehearse fresh replay, an upgrade, and no-op verification.</li>
+<li>Add the shared gate and prove that current, pending, unauthorized, drifted, and failed cases behave as specified with mocks and the isolated sandbox. Confirm the owner-only dispatch path and scope of the deployment-only credential before activation.</li>
+<li>Roll out through the normal release process only with a separate owner approval. Verify it previews production safely; verify no production app revision is deployed if a migration gate fails. Link redacted evidence to the release; do not advance the original Go acceptance/retirement checklist solely because the gate is enabled.</li>
+</ol>
+<p>
+<strong>Rollback:</strong> Pause new deployments and keep or restore the last compatible API/frontend pair. If the gate itself fails, revert or repair that code through the same reviewed release process; do not bypass required schema verification to push new code. Do not automatically reverse applied database migrations or mutate history. Inspect the ledger and use a separately approved forward repair for a database failure.
+</p>
+</section>
+<section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
+<p>0 of 8 tasks complete.</p>
+<h3>1. Reconcile migration history</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 1.1 Verify read-only production history and compare <code>20251214000000</code> and <code>20251214190854</code> with their original Git sources. Review and restore the canonical files only if a disposable fresh replay and an upgrade fixture pass. If not, stop for a separate reconciliation decision; do not repair or rerun entries on production.</li>
+<li class="task"><span class="task-label">Pending</span> 1.2 Document how operators diagnose drift. Verify the reconciled checkout previews the intended database without including already-applied history, seeds, custom roles, or Vault updates; test the error shown for a missing remote version.</li>
+</ul>
+<h3>2. Build and test the shared migration gate</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 2.1 Pin the supported Supabase CLI and implement explicit target and release verification plus a read-only machine-checked preview. Add tests for missing credentials, invalid target, drift, a no-op, and an invalid preview. Assert none attempt a write or allow deployment on failure.</li>
+<li class="task"><span class="task-label">Pending</span> 2.2 Bind the owner approval to the exact release commit, project, and ordered pending set. Recheck immediately before applying. Test unauthorized triggers, changed files or pending versions, approved success, partial failure, and failed ledger verification. Assert only the matching approved set is applied and only success opens the release gate.</li>
+<li class="task"><span class="task-label">Pending</span> 2.3 Rehearse full apply and repeat no-op against the suitable existing isolated sandbox; if none is suitable, stop and ask before provisioning. Verify the credential can perform only the needed operations without network-ban administration, and that output and downstream jobs contain no secret values.</li>
+</ul>
+<h3>3. Wire and roll out the deployment paths</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 3.1 Add the gate before the production API deploy job and keep the frontend dependent on successful API deploy. Test automatic <code>main</code> preview/no-op behavior and explicit owner-only dispatch with an immutable commit and ordered file list; prove failure blocks both deploy jobs.</li>
+<li class="task"><span class="task-label">Pending</span> 3.2 Route the manual API script&#x27;s production path to the same workflow; retain an explicit isolated-target path. Guard the root frontend-only script against direct production promotion. Use mocked CLIs to verify target and region checks, release ordering, and no bypass of migration approval.</li>
+<li class="task"><span class="task-label">Pending</span> 3.3 Document approval, compatible migrations, destructive maintenance exclusions, and recovery after partial apply. With separate owner approval for activation, verify a production read-only preview and the resulting release gate without authorizing additional database writes. Keep the Go cutover/retirement checklist independent.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

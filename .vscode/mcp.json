@@ -1,7 +1,7 @@
 {
   "servers": {
     "local-memory": {
-      "command": "/usr/local/bin/local-memory",
+      "command": "/opt/homebrew/bin/local-memory",
       "args": ["--mcp"],
       "type": "stdio"
     },

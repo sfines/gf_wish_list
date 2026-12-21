@@ -1,44 +1,91 @@
 #!/usr/bin/env bash
-# Builds the API image and deploys it to Google Cloud Run.
+# Builds the API image and deploys it to Google Cloud Run as a CANDIDATE.
+#
+# Production is deployed by .github/workflows/deploy-cloud-run.yml, not by this
+# script. This script refuses the production service name, so it cannot switch
+# the production API. Use it to rehearse a release on its own service, then verify
+# that service with the contract suite (api/contract) before any promotion.
 #
 # Prerequisites (one-off):
-#   gcloud auth login && gcloud services enable run.googleapis.com cloudbuild.googleapis.com
+#   gcloud auth login && gcloud services enable run.googleapis.com artifactregistry.googleapis.com
+#   Docker running locally
 #
 # The service holds only the public Supabase URL and anon key, so there are no secrets to
 # create. It never needs the database password, the JWT secret or the secret key.
 #
-# Usage:  api/deploy-cloud-run.sh            (from anywhere)
-# Env:    GCP_PROJECT_ID, GCP_REGION, SERVICE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY (public key)
+# Usage:
+#   GCP_PROJECT_ID=... GCP_REGION=... SERVICE_NAME=... SUPABASE_URL=... SUPABASE_ANON_KEY=... \
+#     api/deploy-cloud-run.sh
+#
+# Env (all required, no defaults):
+#   GCP_PROJECT_ID     Google Cloud project, e.g. gf-wishlist-6a406a
+#   GCP_REGION         Region with the Artifact Registry repository `wishlist` (production uses us-central1)
+#   SERVICE_NAME       Candidate Cloud Run service name; must not be the production name (wishlist-api)
+#   SUPABASE_URL       Supabase project URL the candidate talks to
+#   SUPABASE_ANON_KEY  Public anon key of that project
+# Optional:
+#   DRY_RUN=1          Print the resolved plan and exit without building or deploying
+#   ALLOW_DIRTY=1      Build from uncommitted api/ changes (the image then reports the HEAD commit
+#                      with a -dirty suffix); for rehearsal only
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-PROJECT_ID="${GCP_PROJECT_ID:-gen-lang-client-0031720583}"
-# us-west2 (Los Angeles) is the Cloud Run region closest to the Supabase project (West US, N. California).
-REGION="${GCP_REGION:-us-west2}"
-SERVICE_NAME="${SERVICE_NAME:-wishlist-api}"
-IMAGE="gcr.io/${PROJECT_ID}/${SERVICE_NAME}"
-SUPABASE_URL="${SUPABASE_URL:-https://mlfypfplrgnxgioxndsv.supabase.co}"
-: "${SUPABASE_ANON_KEY:?Set SUPABASE_ANON_KEY (the public anon key; see src/utils/supabase/info.tsx)}"
+PRODUCTION_SERVICE="wishlist-api"
+: "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID (for example gf-wishlist-6a406a)}"
+: "${GCP_REGION:?Set GCP_REGION (production uses us-central1)}"
+: "${SERVICE_NAME:?Set SERVICE_NAME to a candidate service name}"
+: "${SUPABASE_URL:?Set SUPABASE_URL}"
+: "${SUPABASE_ANON_KEY:?Set SUPABASE_ANON_KEY (the public anon key)}"
 
-echo "Project: ${PROJECT_ID}  Region: ${REGION}  Service: ${SERVICE_NAME}"
+if [ "$SERVICE_NAME" = "$PRODUCTION_SERVICE" ]; then
+  echo "Refusing to deploy to the production service '${PRODUCTION_SERVICE}'. Production is deployed by the GitHub workflow." >&2
+  exit 1
+fi
+
+REPOSITORY="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/wishlist"
+IMAGE="${REPOSITORY}/${SERVICE_NAME}"
 
 # The release this image reports at GET /version: the version in the root
 # package.json (the one number the app and the API share) and the commit.
 VERSION="$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([^"]+)".*/\1/p' ../package.json | head -n 1)"
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-echo "Release: ${VERSION:-dev} (${COMMIT:0:7})"
+if [ -n "$(git status --porcelain -- . 2>/dev/null)" ]; then
+  if [ "${ALLOW_DIRTY:-0}" != "1" ]; then
+    echo "api/ has uncommitted changes; commit them or set ALLOW_DIRTY=1 for a rehearsal." >&2
+    exit 1
+  fi
+  COMMIT="${COMMIT}-dirty"
+fi
 
-echo "Building container image..."
-gcloud builds submit --project "$PROJECT_ID" --config cloudbuild.yaml \
-  --substitutions "_IMAGE=${IMAGE},_VERSION=${VERSION:-dev},_COMMIT=${COMMIT}" .
+echo "Project: ${GCP_PROJECT_ID}  Region: ${GCP_REGION}  Service: ${SERVICE_NAME}  Supabase: ${SUPABASE_URL}"
+echo "Release: ${VERSION:-dev} (${COMMIT:0:7})  Image repository: ${IMAGE}"
 
-echo "Deploying to Cloud Run..."
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  echo "DRY_RUN=1: nothing built or deployed."
+  exit 0
+fi
+
+echo "Building and pushing container image (same method as the production workflow)..."
+gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet
+docker build \
+  --platform linux/amd64 \
+  --build-arg "VERSION=${VERSION:-dev}" \
+  --build-arg "COMMIT=${COMMIT}" \
+  --tag "${IMAGE}:${COMMIT%-dirty}" .
+docker push "${IMAGE}:${COMMIT%-dirty}"
+
+# Deploy the digest, never the tag, so the revision is exactly the image that was built.
+digest="$(gcloud artifacts docker images describe "${IMAGE}:${COMMIT%-dirty}" --project "$GCP_PROJECT_ID" --format 'value(image_summary.digest)')"
+[ -n "$digest" ] || { echo "Could not resolve the image digest for ${IMAGE}" >&2; exit 1; }
+echo "Image digest: ${digest}"
+
+echo "Deploying candidate to Cloud Run..."
 gcloud run deploy "$SERVICE_NAME" \
-  --project "$PROJECT_ID" \
-  --image "$IMAGE" \
+  --project "$GCP_PROJECT_ID" \
+  --image "${IMAGE}@${digest}" \
   --platform managed \
-  --region "$REGION" \
+  --region "$GCP_REGION" \
   --allow-unauthenticated \
   --port 8080 \
   --memory 256Mi \
@@ -46,8 +93,9 @@ gcloud run deploy "$SERVICE_NAME" \
   --concurrency 80 \
   --min-instances 0 \
   --max-instances 10 \
+  --service-account "wishlist-runtime@${GCP_PROJECT_ID}.iam.gserviceaccount.com" \
   --set-env-vars "SUPABASE_URL=${SUPABASE_URL},SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}"
 
-url="$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
-echo "Deployed: ${url}"
-echo "Next: run the contract suite against it, then build the front-end with VITE_API_URL=${url}"
+url="$(gcloud run services describe "$SERVICE_NAME" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format 'value(status.url)')"
+echo "Deployed candidate: ${url}"
+echo "Next: run the contract suite against it (BASE_URL=${url}), then verify /version reports ${COMMIT}."

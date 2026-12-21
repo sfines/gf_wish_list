@@ -56,7 +56,7 @@ func (s *Server) reject(w http.ResponseWriter, r *http.Request, e *bodyError) {
 	s.problem(w, r, e.status, e.detail)
 }
 
-func (s *Server) healthz(w http.ResponseWriter, _ *http.Request, _ params, _ *store.Caller) {
+func (s *Server) health(w http.ResponseWriter, _ *http.Request, _ params, _ *store.Caller) {
 	writeJSON(w, http.StatusOK, json.RawMessage(`{"status":"ok"}`))
 }
 

@@ -553,7 +553,7 @@ Legacy endpoints and their backing store SHALL remain available for rollback unt
 </p>
 </section>
 <section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
-<p>0 of 12 tasks complete.</p>
+<p>5 of 13 tasks complete.</p>
 <h3>1. Verify the deployed API (original 4.2)</h3>
 <ul>
 <li class="task"><span class="task-label">Pending</span> 1.1 Confirm the production and isolated test project IDs, current service revisions, image digests, actual regions, build-time API origin and public health/version. Verify production migration history and <code>claim_item</code>; if absent, stop at a reviewed prerequisite migration with separate operator approval. Save a redacted baseline and compatible rollback pair.</li>
@@ -569,11 +569,15 @@ Legacy endpoints and their backing store SHALL remain available for rollback unt
 </ul>
 <h3>3. Retire legacy functions and storage (original 5.2)</h3>
 <ul>
-<li class="task"><span class="task-label">Pending</span> 3.1 Inventory the exact hosted <code>server</code> and <code>make-server-a8f4bfaf</code> revisions or prove absence; verify no remaining dependency on their code or the legacy KV table. Capture and rehearse recovery of the exact function artifacts and a protected table-only backup in isolation. Retain the restore result and record explicit retirement approval from the sole project owner once the observation gate passes; no additional sign-off is required.</li>
-<li class="task"><span class="task-label">Pending</span> 3.2 Prepare a forward, non-cascading migration limited to <code>public.kv_store_a8f4bfaf</code>. Rehearse it on an isolated database both from the previous migration state and as part of a fresh reset; verify the KV table drops while <code>claim_item</code>, Auth and wishlist data remain usable, and the scoped restore works.</li>
-<li class="task"><span class="task-label">Pending</span> 3.3 Remove the unused legacy source paths and function config after the reference check. Compare <code>pnpm typecheck</code> with the recorded baseline: no Deno/deleted-path diagnostics and no new errors. Run <code>pnpm test</code> and <code>pnpm build</code>; document any unrelated pre-existing diagnostics separately.</li>
-<li class="task"><span class="task-label">Pending</span> 3.4 With approval and a matching production target, remove or confirm absence of only the two hosted functions, recheck the Go-backed frontend, then verify the pending migration set and apply the approved KV drop. Confirm both Functions are absent, the scoped migration is recorded, and production health/version, an existing test share link, and Auth/wishlist smoke still pass.</li>
-<li class="task"><span class="task-label">Pending</span> 3.5 Link redacted evidence to original tasks 4.2, 5.1 and 5.2, check off only verified outcomes, regenerate the original change&#x27;s review page, and verify both change checklists agree.</li>
+<li class="task"><span class="task-label">Done</span> 3.1 Inventory the exact hosted <code>server</code> and <code>make-server-a8f4bfaf</code> revisions or prove absence; verify no remaining dependency on their code or the legacy KV table. Capture and rehearse recovery of the exact function artifacts and a protected table-only backup in isolation. Retain the restore result and record explicit retirement approval from the sole project owner once the observation gate passes; no additional sign-off is required.</li>
+<li class="task"><span class="task-label">Done</span> 3.2 Prepare a forward, non-cascading migration limited to <code>public.kv_store_a8f4bfaf</code>. Rehearse it on an isolated database both from the previous migration state and as part of a fresh reset; verify the KV table drops while <code>claim_item</code>, Auth and wishlist data remain usable, and the scoped restore works.</li>
+<li class="task"><span class="task-label">Done</span> 3.3 Remove the unused legacy source paths and function config after the reference check. Compare <code>pnpm typecheck</code> with the recorded baseline: no Deno/deleted-path diagnostics and no new errors. Run <code>pnpm test</code> and <code>pnpm build</code>; document any unrelated pre-existing diagnostics separately.</li>
+<li class="task"><span class="task-label">Done</span> 3.4 With approval and a matching production target, remove or confirm absence of only the two hosted functions, recheck the Go-backed frontend, then verify the pending migration set and apply the approved KV drop. Confirm both Functions are absent, the scoped migration is recorded, and production health/version, an existing test share link, and Auth/wishlist smoke still pass.</li>
+<li class="task"><span class="task-label">Done</span> 3.5 Link redacted evidence to original tasks 4.2, 5.1 and 5.2, check off only verified outcomes, regenerate the original change&#x27;s review page, and verify both change checklists agree.</li>
+</ul>
+<h3>4. Health endpoint</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 4.1 Rename the API health route from <code>/healthz</code> to <code>/health</code>: the route match and log template in <code>api/internal/httpapi/server.go</code>, the handler in <code>api/internal/httpapi/handlers.go</code>, the check in <code>api/scripts/contract.sh</code>, and the setup note in <code>.agents/skills/setup/SKILL.md</code>. Leave the historical <code>/healthz</code> evidence in <code>refactor-api-to-go</code> as written. Verify <code>go test ./...</code> in <code>api/</code>, the contract suite (add a health check if none exists), and that <code>/health</code> answers 200 on a candidate revision.</li>
 </ul>
 <h3>Workflow follow-up</h3>
 <ul>

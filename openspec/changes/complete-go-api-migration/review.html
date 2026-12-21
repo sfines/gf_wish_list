@@ -1,0 +1,446 @@
+<!doctype html>
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest 7b8135834c60bf8cd31a0567c1e2e9d3762e6b1e1852712b8c764c28a24db001. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Complete the Go API migration | OpenSpec review</title>
+<style>
+  :root { color-scheme: light dark; --base:#f4f7fc; --panel:#fff; --ink:#182339; --muted:#465978; --line:#d2dae9; --accent:#1849a9; --soft:#eaf1ff; --alert:#a32119; --alert-bg:#ffebe8; }
+  @media (prefers-color-scheme: dark) { :root { --base:#101724; --panel:#182335; --ink:#eaf0ff; --muted:#bac8e4; --line:#3a4a66; --accent:#a9c5ff; --soft:#202f49; --alert:#ffd1ca; --alert-bg:#562821; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:1rem/1.6 system-ui,sans-serif; background:var(--base); color:var(--ink); overflow-wrap:anywhere; }
+  main { width:min(100% - 2rem, 65rem); margin:1.5rem auto 3rem; }
+  header, section { margin-block:1rem; padding:clamp(1rem,4vw,2rem); background:var(--panel); border:1px solid var(--line); border-radius:1rem; }
+  header, #decisions { border-top:4px solid var(--accent); }
+  h1,h2,h3,h4 { line-height:1.25; }
+  h1,h2 { margin:0 0 .65em; }
+  h1 { font-size:clamp(1.9rem,6vw,3rem); }
+  h3 { margin-top:1.65rem; }
+  p { max-width:78ch; }
+  ul,ol { padding-inline-start:1.35rem; }
+  li + li { margin-top:.55rem; }
+  a { color:var(--accent); }
+  code,pre { font:0.93em ui-monospace,monospace; }
+  code { background:var(--soft); padding:.13em .29em; border-radius:.24em; }
+  pre { max-width:100%; overflow:auto; padding:.8rem; }
+  .meta,.task-label { color:var(--muted); }
+  .breaking { color:var(--alert); background:var(--alert-bg); padding:.15em .35em; border-radius:.3em; }
+  .task-label { font-size:.78em; font-weight:650; background:var(--soft); padding:.12em .35em; border-radius:.25em; }
+  nav ul { display:flex; flex-wrap:wrap; column-gap:1.3rem; padding:0; list-style:none; }
+  nav li + li { margin-top:0; }
+  .diagram { max-width:100%; overflow-x:auto; border-radius:.6rem; border:1px solid var(--line); background:var(--soft); }
+  .diagram pre { margin:0; min-width:36rem; }
+  details { margin:.4rem 0 1.2rem; }
+  summary { cursor:pointer; color:var(--accent); }
+</style>
+<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+  });
+</script>
+</head>
+<body>
+<main>
+<header>
+<h1>Complete the Go API migration</h1>
+<p class="meta"><code>complete-go-api-migration</code> · Strict validation passed · Generated 2026-12-20</p>
+<p>
+The <code>refactor-api-to-go</code> checklist still has three open items: deployed API verification (4.2), production frontend acceptance (5.1), and Deno/KV retirement (5.2). The <a href="https://github.com/sfines/gf_wish_list/actions/runs/48935530415">December 12 production workflow</a> reports successful API and frontend deployments, and the live frontend bundle points at a Go API whose public <code>/version</code> reports the same commit. What remains is full acceptance evidence and safe retirement, not a first deployment.
+</p>
+<nav aria-label="Source documents"><ul><li><a href="./proposal.md">proposal.md</a></li><li><a href="./design.md">design.md</a></li><li><a href="./tasks.md">tasks.md</a></li><li><a href="./specs/wishlist-api-operations/spec.md">spec.md</a></li></ul></nav>
+</header>
+<section id="decisions" aria-labelledby="decisions-heading"><h2 id="decisions-heading">Decisions needed</h2>
+<ul>
+<li><strong>Test environment and operator:</strong> Approve an isolated Supabase project with disposable data in the same region and name an operator for the production checks. Recommended: use the existing approved sandbox if available, apply the repository migrations there, allow immediate confirmation only there, and use two controlled disposable accounts and real test inboxes for production browser smoke. If either environment is unavailable, stop at that gate rather than testing with customer data.</li>
+<li><strong>Observation window and retirement sign-off:</strong> Approve the duration and name the person authorized to delete the functions and apply the drop migration. Recommended: seven consecutive days counted from the first recorded good production acceptance, with complete logs, no traffic from known supported legacy consumers, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it.</li>
+<li><strong>Region changes:</strong> Keep the deployed service locations unless the comparison shows a repeatable improvement and the maintainer explicitly approves moving the API. Recommended: use <code>us-west2</code> as the candidate baseline and <code>us-west1</code> as the comparison; do not move <code>wishlist-app</code> as part of that decision.</li>
+</ul>
+</section>
+<section id="why" aria-labelledby="why-heading"><h2 id="why-heading">Why</h2>
+<p>
+The <code>refactor-api-to-go</code> checklist still has three open items: deployed API verification (4.2), production frontend acceptance (5.1), and Deno/KV retirement (5.2). The <a href="https://github.com/sfines/gf_wish_list/actions/runs/48935530415">December 12 production workflow</a> reports successful API and frontend deployments, and the live frontend bundle points at a Go API whose public <code>/version</code> reports the same commit. What remains is full acceptance evidence and safe retirement, not a first deployment.
+</p>
+</section>
+<section id="changes" aria-labelledby="changes-heading"><h2 id="changes-heading">What changes</h2>
+<ul>
+<li><strong>4.2 — Verify the deployed API.</strong> Inventory the serving revisions and the <code>claim_item</code> migration, reuse the existing deploy workflow and script, and run the complete HTTP contract against the same Go image digest on Cloud Run with isolated Supabase test fixtures. Compare the real Supabase Auth verification round trip from <code>us-west2</code> and <code>us-west1</code> when legacy-signed tokens are still in use.</li>
+<li><strong>5.1 — Verify or finish frontend cutover.</strong> Confirm the production frontend targets the verified Go service through its build-time <code>VITE_API_URL</code>; promote a matching build only if needed. Verify sign-up, sign-in, wishlist and item management, anonymous share preview and claim/release, image selection, and follow/unfollow. Record a tested rollback target.</li>
+<li><strong>5.2 — Retire the legacy stack.</strong> After a stable observation period and separate approval, remove the hosted <code>server</code> and <code>make-server-a8f4bfaf</code> Edge Functions, their repository code and config, and the legacy-only <code>public.kv_store_a8f4bfaf</code> table via a new migration. Back up and rehearse recovery before removal; verify no Deno-related frontend type errors remain and the test suite passes.</li>
+<li><strong class="breaking">BREAKING (legacy consumers only):</strong> After retirement, old frontend bundles or other clients still calling the Edge Function endpoints stop working. Existing share URLs on the production frontend and the Go API request/response contract do not change.</li>
+</ul>
+</section>
+<section id="impact" aria-labelledby="impact-heading"><h2 id="impact-heading">Impact</h2>
+<h3>New Capabilities</h3>
+<ul>
+<li><code>wishlist-api-operations</code>: release verification and rollback for the active Go API, and safe retirement of superseded wishlist backend infrastructure.</li>
+</ul>
+<h3>Modified Capabilities</h3>
+<ul>
+<li>None. The wishlist API and client-error requirements in <code>refactor-api-to-go</code> are not duplicated or revised here.</li>
+</ul>
+<ul>
+<li><strong>Code and configuration:</strong> <code>.github/workflows/deploy-cloud-run.yml</code>, <code>api/deploy-cloud-run.sh</code> if the fallback needs aligning, <code>api/contract/</code>, <code>tests/</code>, <code>supabase/config.toml</code>, <code>supabase/functions/server/</code>, <code>supabase/functions/_shared/</code>, <code>src/supabase/functions/server/</code>, and one new forward-only SQL migration. No new runtime dependency is planned.</li>
+<li><strong>Infrastructure:</strong> Cloud Run <code>wishlist-api</code> and <code>wishlist-app</code>, Artifact Registry images, isolated Supabase test project, and production Supabase Function and migration inventory. The production workflow uses one <code>GCP_REGION</code> for both services; the API benchmark must not move the frontend.</li>
+<li><strong>Credentials and data:</strong> The Go runtime still needs only the Supabase URL and public anon key. Hosted retirement uses existing operator access; keep test sessions and recovery data out of source, logs, and review artifacts. Preserve live wishlist, item, follower, and Auth data.</li>
+<li><strong>Out of scope:</strong> a signing-key migration, redesign of Auth or the wishlist API, public-read policy changes, moving image fetching server-side, and unrelated TypeScript failures. The original checklist is reconciled only after evidence exists; proposing this change does not complete or archive it.</li>
+</ul>
+</section>
+<section id="diagrams" aria-labelledby="diagrams-heading"><h2 id="diagrams-heading">Diagrams</h2>
+<h3>Architecture: currently observed and proposed</h3>
+<p>
+The public probe verified the Go path. Hosted legacy status is still to be inventoried. The ER diagram below is based on the repository migrations, not a current production schema dump.
+</p>
+<div class="diagram"><pre class="mermaid">flowchart TB
+  subgraph Current[&quot;Current checkout and observed production&quot;]
+    Web[&quot;Production React and nginx&quot;] --&gt; API[&quot;Go API on Cloud Run&quot;]
+    Web --&gt; Auth[&quot;Supabase Auth&quot;]
+    API --&gt; Auth
+    API --&gt; REST[&quot;PostgREST&quot;] --&gt; DB[&quot;PostgreSQL&quot;]
+    Deno[&quot;Legacy Deno server&quot;] -.-&gt; REST
+    Hono[&quot;Legacy Hono function&quot;] -.-&gt; KV[&quot;Legacy KV table&quot;]
+  end
+  subgraph Proposed[&quot;After verified acceptance and retirement&quot;]
+    Web2[&quot;Production React and nginx&quot;] --&gt; API2[&quot;Verified Go API&quot;]
+    Web2 --&gt; Auth2[&quot;Supabase Auth&quot;]
+    API2 --&gt; Auth2
+    API2 --&gt; REST2[&quot;PostgREST&quot;] --&gt; DB2[&quot;PostgreSQL wishlist data&quot;]
+    Candidate[&quot;New verification: candidate service&quot;] --&gt; Test[&quot;Isolated Supabase&quot;]
+    Retired[&quot;Removed: two Edge Functions and legacy KV table&quot;]
+  end
+  classDef changed fill:#dbeafe,stroke:#1d4ed8,color:#172554
+  classDef removed fill:#fee2e2,stroke:#b91c1c,color:#450a0a
+  class API2,Candidate,Test changed
+  class Retired removed</pre></div>
+<details><summary>Diagram source</summary><pre>flowchart TB
+  subgraph Current[&quot;Current checkout and observed production&quot;]
+    Web[&quot;Production React and nginx&quot;] --&gt; API[&quot;Go API on Cloud Run&quot;]
+    Web --&gt; Auth[&quot;Supabase Auth&quot;]
+    API --&gt; Auth
+    API --&gt; REST[&quot;PostgREST&quot;] --&gt; DB[&quot;PostgreSQL&quot;]
+    Deno[&quot;Legacy Deno server&quot;] -.-&gt; REST
+    Hono[&quot;Legacy Hono function&quot;] -.-&gt; KV[&quot;Legacy KV table&quot;]
+  end
+  subgraph Proposed[&quot;After verified acceptance and retirement&quot;]
+    Web2[&quot;Production React and nginx&quot;] --&gt; API2[&quot;Verified Go API&quot;]
+    Web2 --&gt; Auth2[&quot;Supabase Auth&quot;]
+    API2 --&gt; Auth2
+    API2 --&gt; REST2[&quot;PostgREST&quot;] --&gt; DB2[&quot;PostgreSQL wishlist data&quot;]
+    Candidate[&quot;New verification: candidate service&quot;] --&gt; Test[&quot;Isolated Supabase&quot;]
+    Retired[&quot;Removed: two Edge Functions and legacy KV table&quot;]
+  end
+  classDef changed fill:#dbeafe,stroke:#1d4ed8,color:#172554
+  classDef removed fill:#fee2e2,stroke:#b91c1c,color:#450a0a
+  class API2,Candidate,Test changed
+  class Retired removed</pre></details>
+<h3>Sequence: deployed contract verification</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor O as Operator
+  participant C as &quot;Contract runner&quot;
+  participant A as &quot;Candidate Go API&quot;
+  participant S as &quot;Isolated Supabase Auth&quot;
+  participant P as &quot;Isolated PostgREST&quot;
+  participant D as &quot;Isolated Postgres&quot;
+  O-&gt;&gt;A: Verify image digest and environment
+  C-&gt;&gt;S: Create disposable test users
+  C-&gt;&gt;A: Run the full HTTP contract
+  A-&gt;&gt;S: Validate sessions as configured
+  A-&gt;&gt;P: Read and write test rows
+  P-&gt;&gt;D: Execute queries under migrated row policies
+  D--&gt;&gt;P: Return fixture rows
+  P--&gt;&gt;A: Return results
+  A--&gt;&gt;C: Return contract responses
+  C--&gt;&gt;O: Record redacted pass or fail</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor O as Operator
+  participant C as &quot;Contract runner&quot;
+  participant A as &quot;Candidate Go API&quot;
+  participant S as &quot;Isolated Supabase Auth&quot;
+  participant P as &quot;Isolated PostgREST&quot;
+  participant D as &quot;Isolated Postgres&quot;
+  O-&gt;&gt;A: Verify image digest and environment
+  C-&gt;&gt;S: Create disposable test users
+  C-&gt;&gt;A: Run the full HTTP contract
+  A-&gt;&gt;S: Validate sessions as configured
+  A-&gt;&gt;P: Read and write test rows
+  P-&gt;&gt;D: Execute queries under migrated row policies
+  D--&gt;&gt;P: Return fixture rows
+  P--&gt;&gt;A: Return results
+  A--&gt;&gt;C: Return contract responses
+  C--&gt;&gt;O: Record redacted pass or fail</pre></details>
+<h3>Sequence: production browser acceptance</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor O as &quot;Owner / follower&quot;
+  actor V as Visitor
+  participant W as &quot;Production frontend&quot;
+  participant A as &quot;Go API&quot;
+  participant S as &quot;Supabase Auth&quot;
+  participant P as &quot;PostgREST&quot;
+  participant D as &quot;Postgres&quot;
+  O-&gt;&gt;W: Use a controlled test inbox
+  W-&gt;&gt;A: Submit sign-up
+  A-&gt;&gt;S: Create test account
+  W-&gt;&gt;S: Confirm as configured and sign in
+  W-&gt;&gt;A: Exercise owned wishlist and item flows
+  A-&gt;&gt;P: Use the caller session
+  P-&gt;&gt;D: Apply ownership policies
+  V-&gt;&gt;W: Open share link in anonymous browser context
+  W-&gt;&gt;A: Read share and claim or release item
+  A-&gt;&gt;P: Use anonymous access and claim RPC
+  P-&gt;&gt;D: Update only claimed status
+  O-&gt;&gt;W: Exercise follow and unfollow as second user
+  W-&gt;&gt;A: Send follow and unfollow requests
+  A-&gt;&gt;P: Use follower session
+  P-&gt;&gt;D: Apply follower policies</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor O as &quot;Owner / follower&quot;
+  actor V as Visitor
+  participant W as &quot;Production frontend&quot;
+  participant A as &quot;Go API&quot;
+  participant S as &quot;Supabase Auth&quot;
+  participant P as &quot;PostgREST&quot;
+  participant D as &quot;Postgres&quot;
+  O-&gt;&gt;W: Use a controlled test inbox
+  W-&gt;&gt;A: Submit sign-up
+  A-&gt;&gt;S: Create test account
+  W-&gt;&gt;S: Confirm as configured and sign in
+  W-&gt;&gt;A: Exercise owned wishlist and item flows
+  A-&gt;&gt;P: Use the caller session
+  P-&gt;&gt;D: Apply ownership policies
+  V-&gt;&gt;W: Open share link in anonymous browser context
+  W-&gt;&gt;A: Read share and claim or release item
+  A-&gt;&gt;P: Use anonymous access and claim RPC
+  P-&gt;&gt;D: Update only claimed status
+  O-&gt;&gt;W: Exercise follow and unfollow as second user
+  W-&gt;&gt;A: Send follow and unfollow requests
+  A-&gt;&gt;P: Use follower session
+  P-&gt;&gt;D: Apply follower policies</pre></details>
+<h3>Sequence: legacy retirement</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor O as &quot;Approved operator&quot;
+  participant F as &quot;Hosted Edge Functions&quot;
+  participant D as &quot;Production Postgres&quot;
+  participant B as &quot;Protected recovery storage&quot;
+  participant A as &quot;Go API and frontend&quot;
+  O-&gt;&gt;F: Verify inventory and preserve recoverable artifacts
+  O-&gt;&gt;D: Back up the legacy table only
+  O-&gt;&gt;B: Record and rehearse scoped restore
+  O-&gt;&gt;F: Remove only the two approved functions
+  O-&gt;&gt;A: Run public and controlled smoke checks
+  O-&gt;&gt;D: Apply reviewed legacy table drop
+  O-&gt;&gt;A: Recheck Auth, share links and wishlist flows</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor O as &quot;Approved operator&quot;
+  participant F as &quot;Hosted Edge Functions&quot;
+  participant D as &quot;Production Postgres&quot;
+  participant B as &quot;Protected recovery storage&quot;
+  participant A as &quot;Go API and frontend&quot;
+  O-&gt;&gt;F: Verify inventory and preserve recoverable artifacts
+  O-&gt;&gt;D: Back up the legacy table only
+  O-&gt;&gt;B: Record and rehearse scoped restore
+  O-&gt;&gt;F: Remove only the two approved functions
+  O-&gt;&gt;A: Run public and controlled smoke checks
+  O-&gt;&gt;D: Apply reviewed legacy table drop
+  O-&gt;&gt;A: Recheck Auth, share links and wishlist flows</pre></details>
+<h3>ER: unchanged live data and removed legacy store</h3>
+<p>
+<code>wishlists.user_id</code>, <code>items.wishlist_id</code>, and both follower foreign keys are unchanged. The legacy store has no foreign keys in the checked-in migration; its policy setting and index are removed with it. A hosted dependency check still gates the drop.
+</p>
+<div class="diagram"><pre class="mermaid">erDiagram
+  AUTH_USERS ||--o{ WISHLISTS : owns
+  AUTH_USERS ||--o{ WISHLIST_FOLLOWERS : follows
+  WISHLISTS ||--o{ WISHLIST_FOLLOWERS : has
+  WISHLISTS ||--o{ ITEMS : contains
+  AUTH_USERS {
+    uuid id PK
+  }
+  WISHLISTS {
+    uuid id PK
+    uuid user_id FK
+    text share_token UK
+  }
+  ITEMS {
+    uuid id PK
+    uuid wishlist_id FK
+    boolean claimed
+  }
+  WISHLIST_FOLLOWERS {
+    uuid id PK
+    uuid user_id FK
+    uuid wishlist_id FK
+  }
+  KV_STORE_A8F4BFAF {
+    text key PK &quot;table removed&quot;
+    jsonb value &quot;table removed&quot;
+  }</pre></div>
+<details><summary>Diagram source</summary><pre>erDiagram
+  AUTH_USERS ||--o{ WISHLISTS : owns
+  AUTH_USERS ||--o{ WISHLIST_FOLLOWERS : follows
+  WISHLISTS ||--o{ WISHLIST_FOLLOWERS : has
+  WISHLISTS ||--o{ ITEMS : contains
+  AUTH_USERS {
+    uuid id PK
+  }
+  WISHLISTS {
+    uuid id PK
+    uuid user_id FK
+    text share_token UK
+  }
+  ITEMS {
+    uuid id PK
+    uuid wishlist_id FK
+    boolean claimed
+  }
+  WISHLIST_FOLLOWERS {
+    uuid id PK
+    uuid user_id FK
+    uuid wishlist_id FK
+  }
+  KV_STORE_A8F4BFAF {
+    text key PK &quot;table removed&quot;
+    jsonb value &quot;table removed&quot;
+  }</pre></details>
+<h3>State: acceptance, rollback and retirement</h3>
+<div class="diagram"><pre class="mermaid">stateDiagram-v2
+  [*] --&gt; Inventory
+  Inventory --&gt; CandidateVerified: Hosted contract passes
+  CandidateVerified --&gt; ProductionAccepted: Browser smoke passes
+  CandidateVerified --&gt; RolledBack: Promotion or smoke fails
+  ProductionAccepted --&gt; Observing: Start observation
+  Observing --&gt; RolledBack: Migration regression
+  RolledBack --&gt; CandidateVerified: Verify compatible pair
+  Observing --&gt; LegacyReady: Window and recovery checks pass
+  LegacyReady --&gt; FunctionsRetired: Operator approves and functions removed
+  FunctionsRetired --&gt; Retired: Scoped migration and smoke pass
+  Retired --&gt; [*]</pre></div>
+<details><summary>Diagram source</summary><pre>stateDiagram-v2
+  [*] --&gt; Inventory
+  Inventory --&gt; CandidateVerified: Hosted contract passes
+  CandidateVerified --&gt; ProductionAccepted: Browser smoke passes
+  CandidateVerified --&gt; RolledBack: Promotion or smoke fails
+  ProductionAccepted --&gt; Observing: Start observation
+  Observing --&gt; RolledBack: Migration regression
+  RolledBack --&gt; CandidateVerified: Verify compatible pair
+  Observing --&gt; LegacyReady: Window and recovery checks pass
+  LegacyReady --&gt; FunctionsRetired: Operator approves and functions removed
+  FunctionsRetired --&gt; Retired: Scoped migration and smoke pass
+  Retired --&gt; [*]</pre></details>
+<p>
+<strong>Class diagram omitted:</strong> The proposal removes legacy code and adjusts rollout and verification; it introduces no application modules or types.
+</p>
+</section>
+<section id="requirements" aria-labelledby="requirements-heading"><h2 id="requirements-heading">Requirements</h2>
+<h3><code>wishlist-api-operations</code></h3>
+<h3>Purpose</h3>
+<p>
+Keep the production wishlist experience on a verified API release and remove superseded infrastructure without losing user data or the ability to recover.
+</p>
+<h3>ADDED Requirements</h3>
+<h3>Requirement: Verify the serving API release</h3>
+<p>
+An API release SHALL have a recorded image identifier and a passing deployed HTTP contract run against isolated data before it is accepted for production. Production API configuration and read-only checks SHALL confirm that the serving release matches the recorded build. The full fixture-writing contract SHALL NOT run against the production project.
+</p>
+<h4>Scenario: Candidate matches the serving build</h4>
+<ul>
+<li><strong>WHEN</strong> the candidate image passes the full contract on a deployed service with isolated test data and the production service reports the matching build with the required schema in place</li>
+<li><strong>THEN</strong> the operator records the image, serving revision, contract result, and production health/version result as acceptance evidence</li>
+</ul>
+<h4>Scenario: Contract result or release identity is missing</h4>
+<ul>
+<li><strong>WHEN</strong> the contract fails, is skipped, or does not identify the same build as the intended production release</li>
+<li><strong>THEN</strong> the release is not accepted and legacy retirement does not proceed</li>
+</ul>
+<h3>Requirement: Verify the production frontend against the Go service</h3>
+<p>
+The production frontend SHALL use the verified Go API for wishlist requests, without falling back to the former endpoints. Operators SHALL verify the production browser flows using dedicated test accounts and disposable wishlists and preserve a compatible frontend and API rollback pair.
+</p>
+<h4>Scenario: Browser acceptance succeeds</h4>
+<ul>
+<li><strong>WHEN</strong> the operator checks the production build with dedicated fixtures</li>
+<li><strong>THEN</strong> sign-up and sign-in work, the owner can create/edit/delete a wishlist and add/delete an item and select its image, an anonymous visitor can open the share link and claim/release the item, and a second user can follow/unfollow the list</li>
+<li><strong>AND</strong> observed wishlist requests use the verified Go API rather than either retired endpoint</li>
+</ul>
+<h4>Scenario: Browser acceptance fails</h4>
+<ul>
+<li><strong>WHEN</strong> a required flow fails after a traffic change or the frontend targets an incompatible API</li>
+<li><strong>THEN</strong> the operator stops the rollout, restores the known compatible pair, and repeats read-only production smoke checks before another promotion</li>
+</ul>
+<h3>Requirement: Gate legacy retirement on stability and recoverability</h3>
+<p>
+Legacy endpoints and their backing store SHALL remain available for rollback until production acceptance, a recorded stable observation window, and a reviewed and rehearsed recovery plan are in place. Irreversible production changes SHALL require explicit operator approval after those checks.
+</p>
+<h4>Scenario: A retirement gate is missing</h4>
+<ul>
+<li><strong>WHEN</strong> a supported client still uses a legacy endpoint, the observation window has incomplete telemetry or unresolved regressions, or backup and restore evidence or approval is missing</li>
+<li><strong>THEN</strong> the legacy functions and their table are not deleted</li>
+</ul>
+<h4>Scenario: Approved legacy retirement is complete</h4>
+<ul>
+<li><strong>WHEN</strong> the operator approves retirement after the gates pass and no active component depends on the legacy store</li>
+<li><strong>THEN</strong> neither legacy function serves the wishlist API, the legacy-only table is gone, live Auth and wishlist data remain available, and previously issued share links still work through the Go-backed frontend</li>
+</ul>
+</section>
+<section id="design" aria-labelledby="design-heading"><h2 id="design-heading">Design decisions</h2>
+<ol>
+<li><strong>Verify first, then change traffic only if needed.</strong> Record service revisions, actual regions, deployed digests, API URL, and frontend build; record <code>/healthz</code>, <code>/version</code>, and the presence of <code>claim_item</code>. If the existing production pair passes, keep it in place. If not, verify a candidate by digest, then deploy or promote the API before the corresponding frontend, with explicit approval. Use the existing GitHub deploy workflow for production and the manual script only as a checked fallback or candidate entry point, making the project, region, service, and image explicit. Do not rely on the script&#x27;s fixed defaults or introduce a second competing production pipeline. Keep a matching frontend/API pair as the rollback unit because <code>VITE_API_URL</code> is built into the frontend. A region move, if approved, needs a separate API-region setting so it cannot move the web service; treat a changed URL as a new frontend release.</li>
+<li><strong>Run the full deployed contract on isolated fixtures.</strong> Bring up a separate, access-controlled Cloud Run candidate using the serving or intended image digest against isolated Supabase with the same app migrations. Assert the candidate URL, project reference, image digest and configured environment before running the suite; a skipped run is not a pass. Run the existing suite directly with <code>BASE_URL</code>, <code>SUPABASE_URL</code>, and <code>SUPABASE_ANON_KEY</code>, and retain a redacted report. Do not use the local wrapper for the hosted target or run the full suite against production: doing so writes fixtures and would invite changing production Auth confirmation rules. Browser-test the candidate with its matching build-time <code>VITE_API_URL</code>, <code>VITE_SUPABASE_URL</code>, and <code>VITE_SUPABASE_ANON_KEY</code>, then do controlled browser acceptance at the real production URL with disposable fixtures. Use deterministic images for image-selection acceptance rather than relying on a live vendor response.</li>
+<li><strong>Compare measured Auth cost, not assumed geographic proximity.</strong> Check whether the production verification path still contacts Supabase Auth for legacy-signed user sessions. If it does, time that Auth call itself using an authorized disposable session and equivalent probes, image/config and Supabase target from both <code>us-west2</code> and <code>us-west1</code>. Use warm samples, keep cold-start measurements separate, and record sample count, p50/p95 and errors over repeated runs. Do not log tokens or expose a diagnostics endpoint. If the current path no longer uses that round trip, record the verified state as not applicable rather than re-enabling legacy signing. Do not move a functioning regional deployment based solely on one run or on end-to-end latency that mixes Auth and database costs.</li>
+<li><strong>Remove endpoints before dropping their backing table.</strong> Verify consumers using code/config references and hosted request telemetry; inventory the exact deployed function versions, recovery sources, schema, and KV row count. Back up KV schema, data, grants, indexes and policies to approved protected storage and rehearse restoring that backup and the exact function artifacts in isolation. If either artifact cannot be recovered, block deletion. Delete or confirm absence of only <code>server</code> and <code>make-server-a8f4bfaf</code>; verify the public Go path still works. Then apply a separately reviewed forward migration dropping only <code>public.kv_store_a8f4bfaf</code> without <code>CASCADE</code>, after confirming the target and reviewing the pending migration set. Removing functions first keeps their data recoverable if endpoint removal fails; rewriting old migrations or dropping the table first gives up that protection. Remove the two legacy source trees, their unused shared helper and function config after checking for remaining consumers; keep historical migrations and the Go <code>claim_item</code> RPC intact.</li>
+</ol>
+</section>
+<section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks and mitigations; migration and rollback</h2>
+<h3>Risks and mitigations</h3>
+<ul>
+<li><strong>Passing deployment is not acceptance.</strong> Keep evidence for exact serving revisions and the deployed contract, trace the production browser&#x27;s wishlist requests, and exercise both owner and visitor/follower paths. CI&#x27;s normal Go job skips the live contract by design.</li>
+<li><strong>Tests can pollute production or trigger email limits.</strong> Run bulk tests only against isolated data. Production sign-up tests use controlled inboxes and only named test fixtures; remove those accounts and rows through the approved operator path. Never record passwords, JWTs, share tokens, raw fixture bodies or backup contents in the handoff.</li>
+<li><strong>Rollback revisions may be incompatible.</strong> Capture and rehearse a known-good Go/API frontend pair first; a frontend compiled for one API URL is not safe to pair with another arbitrarily. Do not roll back just one image if that creates a mismatched pair.</li>
+<li><strong>An old client or a hidden data dependency could break.</strong> Review legacy access logs and known consumers before deleting, and stop on telemetry gaps or unknown dependencies. Protect the backup and test a scoped restore; never restore an entire production database to recover one table.</li>
+<li><strong>Typecheck has an existing baseline.</strong> Save the pre-cleanup report, then require zero Deno or deleted-path errors and no new diagnostics. Document unrelated failures instead of widening the cleanup; the frontend test suite and build must pass.</li>
+</ul>
+<h3>Migration and rollback</h3>
+<ol>
+<li>Capture the read-only production inventory and recovery references. Check whether the reconciled schema including <code>claim_item</code> is already present. If missing, apply only the reviewed existing prerequisite migration with operator approval and validate it before acceptance; do not touch the legacy table in this phase.</li>
+<li>Pass the deployed contract on the isolated candidate and record the regional Auth comparison. Confirm or promote the verified Go release and frontend as a pair, then run the production browser checklist with disposable fixtures. Start observation only after acceptance succeeds.</li>
+<li>At window end, collect the evidence, recheck the target projects, inventory the legacy assets, and secure a tested backup and approved restore notes. With separate production retirement approval, retire the Functions, smoke the Go path, review and apply the scoped table migration, and repeat health, version, share and application acceptance. Verify the removal of repo code/config and type-check/test/build outcomes.</li>
+<li>Attach evidence to original tasks 4.2, 5.1 and 5.2, checking each off only as proven. Refresh the original change review if its artifacts are edited; leave archival to the separate post-deploy review workflow.</li>
+</ol>
+<p>
+<strong>Rollback before retirement:</strong> Halt any pending deletion; restore the last verified, compatible frontend and API revisions and check the public Go path. If the only approved recovery pair still needs the Deno functions, recover it while those functions and data still exist; restart the observation clock after the issue is resolved.
+</p>
+<p>
+<strong>Rollback after retirement:</strong> Prefer the last compatible Go pair. If legacy service must actually be restored, obtain operator approval, restore only the KV table, data, grants, policies and indexes from the tested backup via a forward recovery operation, redeploy the preserved compatible function artifacts, and verify them before restoring any old frontend that requires them. Do not undo <code>claim_item</code> or overwrite unrelated production data.
+</p>
+</section>
+<section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
+<p>0 of 12 tasks complete.</p>
+<h3>1. Verify the deployed API (original 4.2)</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 1.1 Confirm the production and isolated test project IDs, current service revisions, image digests, actual regions, build-time API origin and public health/version. Verify production migration history and <code>claim_item</code>; if absent, stop at a reviewed prerequisite migration with separate operator approval. Save a redacted baseline and compatible rollback pair.</li>
+<li class="task"><span class="task-label">Pending</span> 1.2 Use the existing production deployment workflow and reconcile the manual API script only where needed to target an explicit project, service, region and immutable image safely. Verify any script changes with shell syntax checks and a candidate-only rehearsal; demonstrate that the production application cannot be switched by the candidate step.</li>
+<li class="task"><span class="task-label">Pending</span> 1.3 Deploy the serving or intended API image digest on Cloud Run against the isolated Supabase schema. Verify its digest and project match the plan, then run the full <code>api/contract/</code> suite directly with the hosted endpoints. Record a non-skipped pass and remove disposable fixtures or their test environment; do not change production email settings.</li>
+<li class="task"><span class="task-label">Pending</span> 1.4 Compare the legacy Auth verification round trip in <code>us-west2</code> and <code>us-west1</code> with comparable probes and a controlled session, or record evidence that the live signing mode no longer uses that round trip. Record sample counts, warm p50/p95 and errors, and retain the current deployment region absent a separately approved move. Remove temporary probes.</li>
+</ul>
+<h3>2. Accept the production frontend (original 5.1)</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 2.1 Rehearse the browser checklist against the isolated release and document the expected production API origin and rollback pair. Confirm the existing production bundle points to the verified API or, with approval if necessary, promote the API first and build/deploy the frontend with its <code>VITE_API_URL</code>. Verify <code>/version</code> and the deployed browser network path before running user flows.</li>
+<li class="task"><span class="task-label">Pending</span> 2.2 Run controlled production browser acceptance: sign up and sign in, create/edit/delete a wishlist, add/delete an item, select an image, open an existing test share link as a visitor, claim/release, and follow/unfollow as another user. Record the build, outcomes and absence of calls to the old API; clean up dedicated fixtures. Roll back the matched pair if a new promotion fails.</li>
+<li class="task"><span class="task-label">Pending</span> 2.3 Record the approved observation period beginning with the successful production acceptance. Verify the full window&#x27;s health/error and legacy endpoint telemetry, check known consumers, and reset the window on a telemetry gap, rollback or material regression. Document the no-blockers decision without treating scanners as supported clients.</li>
+</ul>
+<h3>3. Retire legacy functions and storage (original 5.2)</h3>
+<ul>
+<li class="task"><span class="task-label">Pending</span> 3.1 Inventory the exact hosted <code>server</code> and <code>make-server-a8f4bfaf</code> revisions or prove absence; verify no remaining dependency on their code or the legacy KV table. Capture and rehearse recovery of the exact function artifacts and a protected table-only backup in isolation. Retain the restore result and request separate production retirement approval once the observation gate passes.</li>
+<li class="task"><span class="task-label">Pending</span> 3.2 Prepare a forward, non-cascading migration limited to <code>public.kv_store_a8f4bfaf</code>. Rehearse it on an isolated database both from the previous migration state and as part of a fresh reset; verify the KV table drops while <code>claim_item</code>, Auth and wishlist data remain usable, and the scoped restore works.</li>
+<li class="task"><span class="task-label">Pending</span> 3.3 Remove the unused legacy source paths and function config after the reference check. Compare <code>pnpm typecheck</code> with the recorded baseline: no Deno/deleted-path diagnostics and no new errors. Run <code>pnpm test</code> and <code>pnpm build</code>; document any unrelated pre-existing diagnostics separately.</li>
+<li class="task"><span class="task-label">Pending</span> 3.4 With approval and a matching production target, remove or confirm absence of only the two hosted functions, recheck the Go-backed frontend, then verify the pending migration set and apply the approved KV drop. Confirm both Functions are absent, the scoped migration is recorded, and production health/version, an existing test share link, and Auth/wishlist smoke still pass.</li>
+<li class="task"><span class="task-label">Pending</span> 3.5 Link redacted evidence to original tasks 4.2, 5.1 and 5.2, check off only verified outcomes, regenerate the original change&#x27;s review page, and verify both change checklists agree.</li>
+</ul>
+<h3>Workflow follow-up</h3>
+<ul>
+<li>After production acceptance, cleanup, and review, archive the original change and this follow-up through the project&#x27;s separate archive workflow. Verify the resulting contract and operational capability specs are both preserved.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

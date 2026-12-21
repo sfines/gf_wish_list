@@ -1,33 +1,37 @@
+# Spec Delta
+
+## Purpose
+
+Keep wishlist item previews legible and accessible when images are available, missing, or fail to load.
+
 ## ADDED Requirements
 
 ### Requirement: Item Image Display
-The system SHALL display images for wishlist items when an OG image URL is available.
+The system SHALL display the item's selected image from `image_url` when it is available and loads successfully.
 
-#### Scenario: Item with valid OG image displays correctly
-- **WHEN** a wishlist item has an ogImageUrl property set
-- **THEN** the item MUST display an image container with the specified image
-- **AND** the image container MUST have a fixed size (20x20 on mobile, 24x24 on desktop)
-- **AND** the image MUST be scaled to cover the container while maintaining aspect ratio
+#### Scenario: Item image loads successfully
+- **WHEN** the image at the item's `image_url` loads successfully
+- **THEN** the item SHALL display the image in a 100 × 100 pixel preview
+- **AND** the image SHALL cover the preview while preserving its aspect ratio
 
-#### Scenario: Item without OG image displays without image container
-- **WHEN** a wishlist item does not have an ogImageUrl property
-- **THEN** the item MUST NOT display an image container
-- **AND** the item content MUST still display title, description, and URL properly
+#### Scenario: Item has no image URL
+- **WHEN** the item has no `image_url`
+- **THEN** the item SHALL display a “No Image” placeholder instead of an image element
+- **AND** the rest of the item details SHALL remain visible as applicable
 
 ### Requirement: Item Image Error Handling
-The system SHALL gracefully handle image loading failures for wishlist items.
+The system SHALL replace a failed item image with the same placeholder used for items without an image URL.
 
 #### Scenario: Image fails to load
-- **WHEN** an item's ogImageUrl fails to load (network error, 404, invalid URL)
-- **THEN** the image element MUST be hidden
-- **AND** the item MUST remain functional with title, description, and URL visible
-- **AND** an error MUST be logged to the console for debugging
+- **WHEN** the image at the item's `image_url` fails to load
+- **THEN** the failed image element SHALL be replaced by a “No Image” placeholder
+- **AND** the rest of the item details SHALL remain visible as applicable
+- **AND** the failure SHALL be logged to the browser console
 
 ### Requirement: Item Image Accessibility
-The system SHALL ensure images on wishlist items are accessible.
+The system SHALL provide alternative text for a rendered item image.
 
 #### Scenario: Image has appropriate alt text
-- **WHEN** an item displays an OG image
-- **THEN** the image MUST have an alt attribute
-- **AND** the alt text MUST be the item title if available
-- **AND** the alt text MUST fallback to "Item preview" if no title is set
+- **WHEN** an item image is rendered
+- **THEN** its alternative text SHALL be the item title when present
+- **AND** its alternative text SHALL be "Item preview" when the title is absent

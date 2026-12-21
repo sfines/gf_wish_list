@@ -5,7 +5,7 @@
 #   api/scripts/contract.sh
 #
 # It reads the API URL and public key from `supabase status`, builds and starts
-# the service on CONTRACT_PORT (default 18080), waits for /healthz, runs
+# the service on CONTRACT_PORT (default 18080), waits for /health, runs
 # `go test ./contract/` and stops the service again. The service needs only the
 # Supabase URL and the public key; set SUPABASE_WORKDIR to use a Supabase
 # project directory other than the current one.
@@ -33,7 +33,7 @@ PORT="$port" SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" "$bin_dir/ser
 pid=$!
 
 for _ in $(seq 1 50); do
-  curl -fs "http://127.0.0.1:$port/healthz" >/dev/null 2>&1 && break
+  curl -fs "http://127.0.0.1:$port/health" >/dev/null 2>&1 && break
   kill -0 "$pid" 2>/dev/null || { echo "server exited; log:" >&2; cat "$bin_dir/server.log" >&2; exit 1; }
   sleep 0.2
 done

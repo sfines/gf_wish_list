@@ -624,6 +624,13 @@ func TestVersion_IsPublicAndNamesTheBuild(t *testing.T) {
 	}
 }
 
+// The health probe is public and answers on /health. The retired /healthz path
+// is not served; on Cloud Run its 404 comes from Google's front end, not the API.
+func TestHealth_IsPublicOnHealthPath(t *testing.T) {
+	wantStatus(t, call(t, "GET", "/health", "", nil), 200)
+	wantStatus(t, call(t, "GET", "/healthz", "", nil), 404)
+}
+
 func TestMethods_UnknownRouteIs404(t *testing.T) {
 	assertError(t, call(t, "GET", "/does-not-exist", "", nil), 404)
 }

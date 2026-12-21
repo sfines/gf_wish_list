@@ -36,7 +36,7 @@ The system SHALL keep an item's external `image_url` and its uploaded image mutu
 #### Scenario: Selecting an external image over an upload
 
 - **WHEN** the owner sets `image_url` on an item that has an uploaded image
-- **THEN** the system rejects the change and the uploaded image remains
+- **THEN** the system responds 422, the item is unchanged, and the uploaded image remains
 
 #### Scenario: Remove then select
 

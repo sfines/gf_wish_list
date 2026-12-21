@@ -416,7 +416,7 @@ stateDiagram-v2
 <h3>An item has one image source</h3>
 <p>An upload is refused while <code>image_url</code> is set; <code>image_url</code> is refused while an upload exists. Removing the upload makes the item imageless.</p>
 <p class="scn"><b>Upload over external image:</b> &rarr; 409, unchanged.</p>
-<p class="scn"><b>Set external over upload:</b> &rarr; rejected, upload remains.</p>
+<p class="scn"><b>Set external over upload:</b> &rarr; 422, item unchanged, upload remains.</p>
 <p class="scn"><b>Remove then select:</b> &rarr; external image shown, <code>image_uploaded</code> false.</p>
 </div>
 

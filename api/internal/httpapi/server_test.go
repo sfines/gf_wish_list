@@ -25,10 +25,15 @@ const (
 
 // fakeStore returns canned results; err, when set, is returned by every method.
 type fakeStore struct {
-	err    error
-	last   string // name of the last method called
-	patch  store.Patch
-	caller store.Caller // the caller of the last method that takes one
+	err          error
+	last         string // name of the last method called
+	patch        store.Patch
+	caller       store.Caller // the caller of the last method that takes one
+	image        store.ItemImage
+	setPath      *string
+	claimedPaths []string
+	setErr       error // returned by SetItemImage only
+	deleteErr    error // returned by DeleteWishlist only
 }
 
 func (f *fakeStore) js(name string) (json.RawMessage, error) {
@@ -57,6 +62,9 @@ func (f *fakeStore) UpdateWishlist(_ context.Context, _ store.Caller, _ string, 
 }
 func (f *fakeStore) DeleteWishlist(context.Context, store.Caller, string) error {
 	_, err := f.js("Delete")
+	if err == nil {
+		err = f.deleteErr
+	}
 	return err
 }
 func (f *fakeStore) EnsureShareToken(context.Context, store.Caller, string, string) (json.RawMessage, error) {
@@ -87,6 +95,37 @@ func (f *fakeStore) Unfollow(context.Context, store.Caller, string) error {
 func (f *fakeStore) IsFollowing(context.Context, store.Caller, string) (bool, error) {
 	_, err := f.js("IsFollowing")
 	return true, err
+}
+func (f *fakeStore) ItemImage(context.Context, store.Caller, string, string) (store.ItemImage, error) {
+	f.last = "ItemImage"
+	if f.err != nil {
+		return store.ItemImage{}, f.err
+	}
+	return f.image, nil
+}
+func (f *fakeStore) SetItemImage(_ context.Context, _ store.Caller, _, _ string, path *string) (json.RawMessage, error) {
+	f.last = "SetItemImage"
+	f.setPath = path
+	if f.setErr != nil {
+		return nil, f.setErr
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.itemJSON(path), nil
+}
+func (f *fakeStore) WishlistImagePaths(context.Context, store.Caller, string) ([]string, error) {
+	f.last = "WishlistImagePaths"
+	return f.claimedPaths, f.err
+}
+
+// itemJSON is an item as the database returns it: image_path included.
+func (f *fakeStore) itemJSON(path *string) json.RawMessage {
+	p := "null"
+	if path != nil {
+		p = `"` + *path + `"`
+	}
+	return json.RawMessage(`{"id":"` + iid + `","wishlist_id":"` + wid + `","title":"t","image_url":null,"image_path":` + p + `,"claimed":false,"created_at":"2026"}`)
 }
 
 type fakeVerifier struct{}

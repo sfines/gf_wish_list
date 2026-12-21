@@ -57,4 +57,22 @@ type Store interface {
 	Follow(ctx context.Context, c Caller, wishlistID string) error
 	Unfollow(ctx context.Context, c Caller, wishlistID string) error
 	IsFollowing(ctx context.Context, c Caller, wishlistID string) (bool, error)
+
+	// ItemImage reads an item's image state. Owner only.
+	ItemImage(ctx context.Context, c Caller, wishlistID, itemID string) (ItemImage, error)
+	// SetItemImage stores the object path of an uploaded image (nil clears it)
+	// and returns the item. Owner only.
+	SetItemImage(ctx context.Context, c Caller, wishlistID, itemID string, path *string) (json.RawMessage, error)
+	// WishlistImagePaths lists the object paths of a wishlist's claimed items
+	// that have an uploaded image. Owner only.
+	WishlistImagePaths(ctx context.Context, c Caller, wishlistID string) ([]string, error)
+}
+
+// ItemImage is an item's image state. Path is the stored object (nil when there
+// is no upload), URL is the external image link, and Claimed says whether
+// removing the object now is allowed.
+type ItemImage struct {
+	Path    *string
+	URL     *string
+	Claimed bool
 }

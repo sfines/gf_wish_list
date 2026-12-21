@@ -16,6 +16,7 @@ import (
 
 	"github.com/sfines/gf_wish_list/api/internal/apierr"
 	"github.com/sfines/gf_wish_list/api/internal/auth"
+	"github.com/sfines/gf_wish_list/api/internal/images"
 	"github.com/sfines/gf_wish_list/api/internal/problem"
 	"github.com/sfines/gf_wish_list/api/internal/store"
 )
@@ -53,6 +54,13 @@ type Server struct {
 	Build    Build
 	// Timeout bounds one request; zero means defaultRequestTimeout.
 	Timeout time.Duration
+	// Images holds uploaded item photos. Nil means uploads are not configured:
+	// uploads answer 503 and existing uploaded images are still served.
+	Images images.Store
+	// Signed caches the short-lived URLs for uploaded images. Set it together
+	// with Images.
+	Signed  *images.Cache
+	uploads uploadSlots
 }
 
 type params map[string]string
@@ -129,6 +137,11 @@ func (s *Server) match(segs []string) (methods, params, string) {
 			"PATCH":  {h: s.updateItem, user: true},
 			"DELETE": {h: s.deleteItem, user: true},
 		}, params{"id": segs[1], "itemId": segs[3]}, "/wishlists/{id}/items/{itemId}"
+	case n == 5 && segs[0] == "wishlists" && segs[2] == "items" && segs[4] == "image":
+		return methods{
+			"PUT":    {h: s.putItemImage, user: true},
+			"DELETE": {h: s.deleteItemImage, user: true},
+		}, params{"id": segs[1], "itemId": segs[3]}, "/wishlists/{id}/items/{itemId}/image"
 	case n == 5 && segs[0] == "wishlists" && segs[2] == "items" && segs[4] == "claim":
 		return methods{
 			"PUT":    {h: s.claim(true)},

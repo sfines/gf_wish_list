@@ -59,7 +59,7 @@ The system SHALL allow only the authenticated owner of the wishlist to upload, r
 
 ### Requirement: Uploaded images are private and shown through short-lived URLs
 
-The system SHALL store uploaded images in a private object-storage bucket and SHALL NOT make the bucket or its objects publicly readable. The system SHALL return, as the item's `image_url`, a signed URL that expires after at most one hour, for every viewer who can read the item: the owner, followers, and visitors holding the share link. The system SHALL NOT expose the stored object path in any response, and SHALL NOT persist a signed URL in the database.
+The system SHALL store uploaded images in a private object-storage bucket and SHALL NOT make the bucket or its objects publicly readable. The system SHALL return, as the item's `image_url`, a signed URL that expires after at most fifteen minutes, for every viewer who can read the item: the owner, followers, and visitors holding the share link. The system SHALL NOT expose the stored object path in any response, and SHALL NOT persist a signed URL in the database.
 
 #### Scenario: Visitor sees an uploaded image
 
@@ -83,17 +83,32 @@ The system SHALL store uploaded images in a private object-storage bucket and SH
 
 ### Requirement: Replacing and removing images cleans up storage
 
-The system SHALL let the owner replace the uploaded image with a new upload, and remove it. After a successful replace or removal, and after the item or its wishlist is deleted, the system SHALL delete the superseded stored object. A failed cleanup SHALL NOT fail the request that triggered it and SHALL be logged.
+The system SHALL let the owner replace the uploaded image with a new upload, and remove it. The system SHALL delete a stored object at the time of a replace, a removal, or a deletion of its item or wishlist only when the item is claimed. A failed cleanup SHALL NOT fail the request that triggered it and SHALL be logged.
 
 #### Scenario: Replace
 
-- **WHEN** the owner uploads a new image for an item that already has an uploaded image
+- **WHEN** the owner uploads a new image for a claimed item that already has an uploaded image
 - **THEN** the item shows the new image and the previous object is deleted
+
+#### Scenario: Replace on an unclaimed item
+
+- **WHEN** the owner uploads a new image for an unclaimed item that already has an uploaded image
+- **THEN** the item shows the new image, the previous object is left for the sweeper, and nothing is deleted at request time
 
 #### Scenario: Remove
 
-- **WHEN** the owner removes the uploaded image
+- **WHEN** the owner removes the uploaded image from a claimed item
 - **THEN** the item has no image, the response is 204, and the object is deleted
+
+#### Scenario: Remove from an unclaimed item
+
+- **WHEN** the owner removes the uploaded image from an unclaimed item
+- **THEN** the item has no image, the response is 204, and the object is left for the sweeper
+
+
+
+- **WHEN** the scheduled sweeper runs and finds a stored object that no item references and that is older than the grace period
+- **THEN** the object is deleted and the deletion is logged
 
 #### Scenario: Failed upload keeps the old image
 
@@ -137,3 +152,17 @@ The item dialog SHALL offer a file chooser for an image when the item has no ima
 
 - **WHEN** the owner edits the title of an item that has an uploaded image and saves
 - **THEN** the signed URL is not written back into `image_url` and the uploaded image remains
+
+### Requirement: A scheduled sweeper removes unreferenced images
+
+The system SHALL run a scheduled sweeper that deletes any stored object that no item references and that is older than a grace period, so that objects of unclaimed items are removed once no item uses them. The sweeper SHALL log each deletion and SHALL NOT delete an object that an item still references.
+
+#### Scenario: Sweeper removes unreferenced objects
+
+- **WHEN** the scheduled sweeper runs and finds a stored object that no item references and that is older than the grace period
+- **THEN** the object is deleted and the deletion is logged
+
+#### Scenario: Sweeper keeps referenced objects
+
+- **WHEN** the scheduled sweeper runs and finds a stored object that an item still references
+- **THEN** the object is kept

@@ -35,7 +35,36 @@ SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" go run ./cmd/server   # li
 ```
 
 Configuration is environment only; see `.env.example`. `SUPABASE_URL` and
-`SUPABASE_ANON_KEY` are required, `PORT` defaults to 8080. Nothing else is read.
+`SUPABASE_ANON_KEY` are required, `PORT` defaults to 8080. `GCS_BUCKET` is optional:
+it names the private bucket for item photos. Without it, uploads answer 503 and
+everything else works. Nothing else is read.
+
+### Item photos
+
+- `PUT /wishlists/{id}/items/{itemId}/image` (owner, signed in): body is the image
+  bytes, `Content-Type` is the image type. Accepted: JPEG, PNG, WebP, GIF. At most
+  5 MiB and 8192 px per side. SVG is refused. Responses: 200 with the item; 401 signed
+  out; 403 or 404 not the owner (checked before the body is read); 409 the item has an
+  external `image_url`; 413 too large; 415 unsupported type; 422 the bytes do not match
+  the declared type, do not decode, or are too large in pixels; 503 uploads not
+  configured or too many concurrent uploads (`Retry-After` set).
+- `DELETE /wishlists/{id}/items/{itemId}/image` (owner): 204, or 404 when there is no
+  upload.
+- Setting an external `image_url` on an item that has an upload answers 422. Remove the
+  upload first.
+- Reads return `image_uploaded` and an `image_url` that is a V4 signed URL valid for 15
+  minutes. The stored path is never sent. The bucket is private.
+- Cleanup: replacing, removing, or deleting an item or wishlist deletes the stored object
+  at once only when the item is claimed. Unclaimed items keep their object, and the
+  sweeper removes it later.
+- The sweeper is `cmd/image-sweeper`, a scheduled Cloud Run job. It deletes objects
+  older than 24 hours that no item references. It reads the references through the
+  `image_sweeper` database role, which can run only `referenced_image_paths()`. Set the
+  role's password out of band, store the connection string as
+  `SWEEPER_DATABASE_URL` in Secret Manager, and never put it in the migration or the
+  repository. The job also needs `GCS_BUCKET`.
+- Signing is keyless. The runtime service account needs object access to the bucket and
+  `roles/iam.serviceAccountTokenCreator` on itself.
 
 `GET /version` (public) reports which release is running as `{ "version", "commit" }`.
 Both are stamped in when the image is built (`docker build --build-arg VERSION=…

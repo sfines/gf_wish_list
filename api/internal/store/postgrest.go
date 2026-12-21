@@ -41,8 +41,21 @@ type itemRow struct {
 	URL         *string  `json:"url"`
 	ImageURL    *string  `json:"image_url"`
 	ImageURLs   []string `json:"image_urls"`
-	Claimed     bool     `json:"claimed"`
-	CreatedAt   string   `json:"created_at"`
+	// ImagePath is internal: the httpapi layer replaces it with a signed
+	// image_url and never sends it to a client.
+	ImagePath *string `json:"image_path"`
+	Claimed   bool    `json:"claimed"`
+	CreatedAt string  `json:"created_at"`
+}
+
+type itemImageRow struct {
+	ImagePath *string `json:"image_path"`
+	ImageURL  *string `json:"image_url"`
+	Claimed   bool    `json:"claimed"`
+}
+
+type imagePathRow struct {
+	ImagePath *string `json:"image_path"`
 }
 
 type wishlistRow struct {
@@ -320,6 +333,63 @@ func (s *Postgrest) SetClaimed(ctx context.Context, wishlistID, itemID string, c
 	return marshal(rows[0])
 }
 
+// ItemImage reads the image state of one item. Only the owner may read it.
+func (s *Postgrest) ItemImage(ctx context.Context, c Caller, wishlistID, itemID string) (ItemImage, error) {
+	db := s.as(c)
+	if err := requireOwner(ctx, db, c.ID, wishlistID); err != nil {
+		return ItemImage{}, err
+	}
+	row, found, _, err := postgrest.CollectSingleMaybe(ctx, db,
+		postgrest.From[itemImageRow]("items").Select("image_path,image_url,claimed").Eq("id", itemID).Eq("wishlist_id", wishlistID))
+	if err != nil {
+		return ItemImage{}, mapErr(err)
+	}
+	if !found {
+		return ItemImage{}, apierr.ErrNotFound
+	}
+	return ItemImage{Path: row.ImagePath, URL: row.ImageURL, Claimed: row.Claimed}, nil
+}
+
+// SetItemImage writes image_path. The database rejects a path together with an
+// external image_url, and a path that belongs to another item.
+func (s *Postgrest) SetItemImage(ctx context.Context, c Caller, wishlistID, itemID string, path *string) (json.RawMessage, error) {
+	db := s.as(c)
+	var value any
+	if path != nil {
+		value = *path
+	}
+	row, found, _, err := postgrest.CollectSingleMaybe(ctx, db,
+		postgrest.From[itemRow]("items").Select("*").Eq("id", itemID).Eq("wishlist_id", wishlistID).Update(map[string]any{"image_path": value}))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if !found {
+		return nil, denyOrMissingItem(ctx, db, wishlistID, itemID)
+	}
+	return marshal(row)
+}
+
+// WishlistImagePaths lists the stored images of claimed items in a wishlist.
+// Unclaimed items are left for the sweeper, so they are not listed.
+func (s *Postgrest) WishlistImagePaths(ctx context.Context, c Caller, wishlistID string) ([]string, error) {
+	db := s.as(c)
+	if err := requireOwner(ctx, db, c.ID, wishlistID); err != nil {
+		return nil, err
+	}
+	rows, _, err := postgrest.Collect(ctx, db,
+		postgrest.From[imagePathRow]("items").Select("image_path").Eq("wishlist_id", wishlistID).Eq("claimed", "true"))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	var paths []string
+	for _, r := range rows {
+		if r.ImagePath != nil {
+			paths = append(paths, *r.ImagePath)
+		}
+	}
+	return paths, nil
+}
+
 // ---- follows ------------------------------------------------------------------------------
 
 func (s *Postgrest) Follow(ctx context.Context, c Caller, wishlistID string) error {
@@ -370,6 +440,20 @@ func rowExists(ctx context.Context, db *postgrest.Client, table, column, value s
 	_, found, _, err := postgrest.CollectSingleMaybe(ctx, db,
 		postgrest.From[idRow](table).Select("id").Eq(column, value))
 	return found, mapErr(err)
+}
+
+// requireOwner passes only when the caller owns the wishlist. Otherwise it
+// reports 403 if the caller can see the wishlist, and 404 if not.
+func requireOwner(ctx context.Context, db *postgrest.Client, userID, wishlistID string) error {
+	_, found, _, err := postgrest.CollectSingleMaybe(ctx, db,
+		postgrest.From[idRow]("wishlists").Select("id").Eq("id", wishlistID).Eq("user_id", userID))
+	if err != nil {
+		return mapErr(err)
+	}
+	if found {
+		return nil
+	}
+	return denyOrMissing(ctx, db, "wishlists", "id", wishlistID)
 }
 
 // denyOrMissing explains a write that matched no row: the caller can see the

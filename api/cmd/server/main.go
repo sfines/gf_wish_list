@@ -14,9 +14,13 @@ import (
 	"github.com/sfines/gf_wish_list/api/internal/auth"
 	"github.com/sfines/gf_wish_list/api/internal/config"
 	"github.com/sfines/gf_wish_list/api/internal/httpapi"
+	"github.com/sfines/gf_wish_list/api/internal/images"
 	"github.com/sfines/gf_wish_list/api/internal/store"
 	"github.com/sfines/gf_wish_list/api/internal/supa"
 )
+
+// signedURLTTL is how long a signed image URL is valid. Clients never store it.
+const signedURLTTL = 15 * time.Minute
 
 // Stamped at build time: -ldflags "-X main.version=... -X main.commit=..." (see
 // the Dockerfile). Without it a build reports "dev" / "unknown".
@@ -52,6 +56,15 @@ func run(log *slog.Logger) error {
 		Signer:   auth.New(client.Auth()),
 		Log:      log,
 		Build:    httpapi.Build{Version: version, Commit: commit},
+	}
+	if cfg.GCSBucket != "" {
+		gcs, err := images.NewGCS(context.Background(), cfg.GCSBucket, cfg.GCSSigningAccount, signedURLTTL)
+		if err != nil {
+			return err
+		}
+		defer gcs.Close()
+		api.Images = gcs
+		api.Signed = images.NewCache(gcs, signedURLTTL, nil)
 	}
 
 	srv := &http.Server{

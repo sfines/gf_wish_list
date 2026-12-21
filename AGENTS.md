@@ -28,7 +28,7 @@ Every OpenSpec change proposal MUST ship with a human-readable review document s
 
 **Where:** `openspec/changes/<change-id>/review.html`. It is generated from the change's Markdown artifacts, which stay the source of truth; never edit the HTML by hand to diverge from them. Commit it with the change.
 
-**Format:** one self-contained HTML file (inline CSS, no build step, readable on a phone, light and dark). Render diagrams with Mermaid loaded from a pinned CDN version (`https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js`, `mermaid.initialize({ startOnLoad: true })`). Put each diagram's source in a `<details>` block under it so it is still readable offline.
+**Format:** one self-contained HTML file (inline CSS, no build step, readable on a phone, light and dark). Use the `show-me` skill to generate the visuals and the information layout: it is the source for the diagram forms (Mermaid `flowchart`, `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram-v2`, plus diff or pseudocode views where they make the point clearer) and for how dense information is grouped and presented. Render diagrams with Mermaid loaded from a pinned CDN version (`https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js`, `mermaid.initialize({ startOnLoad: true })`). Put each diagram's source in a `<details>` block under it so it is still readable offline.
 
 **Sections, in order:**
 

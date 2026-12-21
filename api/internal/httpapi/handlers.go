@@ -82,7 +82,7 @@ func (s *Server) listWishlists(w http.ResponseWriter, r *http.Request, _ params,
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 func (s *Server) createWishlist(w http.ResponseWriter, r *http.Request, _ params, c *store.Caller) {
@@ -107,7 +107,7 @@ func (s *Server) createWishlist(w http.ResponseWriter, r *http.Request, _ params
 		s.fail(w, r, err)
 		return
 	}
-	created(w, "/wishlists/"+idOf(out), out)
+	created(w, "/wishlists/"+idOf(out), s.present(r, out))
 }
 
 func (s *Server) getWishlist(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
@@ -120,7 +120,7 @@ func (s *Server) getWishlist(w http.ResponseWriter, r *http.Request, p params, c
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 func (s *Server) getShared(w http.ResponseWriter, r *http.Request, p params, _ *store.Caller) {
@@ -129,7 +129,7 @@ func (s *Server) getShared(w http.ResponseWriter, r *http.Request, p params, _ *
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 func (s *Server) updateWishlist(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
@@ -168,7 +168,7 @@ func (s *Server) updateWishlist(w http.ResponseWriter, r *http.Request, p params
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 // shareWishlist makes sure the wishlist has a share token and returns it with its
@@ -185,7 +185,7 @@ func (s *Server) shareWishlist(w http.ResponseWriter, r *http.Request, p params,
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 func (s *Server) deleteWishlist(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
@@ -193,9 +193,17 @@ func (s *Server) deleteWishlist(w http.ResponseWriter, r *http.Request, p params
 	if !ok {
 		return
 	}
+	paths, err := s.Store.WishlistImagePaths(r.Context(), *c, ids[0])
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if err := s.Store.DeleteWishlist(r.Context(), *c, ids[0]); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	for _, path := range paths {
+		s.dropObject(r.Context(), path)
 	}
 	noContent(w)
 }
@@ -250,7 +258,7 @@ func (s *Server) addItem(w http.ResponseWriter, r *http.Request, p params, c *st
 		s.fail(w, r, err)
 		return
 	}
-	created(w, "/wishlists/"+ids[0]+"/items/"+idOf(out), out)
+	created(w, "/wishlists/"+ids[0]+"/items/"+idOf(out), s.present(r, out))
 }
 
 func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
@@ -298,12 +306,23 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request, p params, c 
 		s.reject(w, r, e)
 		return
 	}
+	if _, linking := patch["image_url"].(string); linking {
+		st, err := s.Store.ItemImage(r.Context(), *c, ids[0], ids[1])
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if st.Path != nil {
+			s.problem(w, r, http.StatusUnprocessableEntity, "This item has an uploaded photo. Remove the photo before setting an image link.")
+			return
+		}
+	}
 	out, err := s.Store.UpdateItem(r.Context(), *c, ids[0], ids[1], patch)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.present(r, out))
 }
 
 func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request, p params, c *store.Caller) {
@@ -311,9 +330,17 @@ func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request, p params, c 
 	if !ok {
 		return
 	}
+	st, err := s.Store.ItemImage(r.Context(), *c, ids[0], ids[1])
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if err := s.Store.DeleteItem(r.Context(), *c, ids[0], ids[1]); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if st.Path != nil {
+		s.retirePrevious(r.Context(), *st.Path, st.Claimed)
 	}
 	noContent(w)
 }
@@ -331,7 +358,7 @@ func (s *Server) claim(claimed bool) handler {
 			s.fail(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, out)
+		writeJSON(w, http.StatusOK, s.present(r, out))
 	}
 }
 

@@ -33,6 +33,24 @@ func TestLoad_ReportsEveryMissingVariable(t *testing.T) {
 	}
 }
 
+func TestLoad_GCSBucketIsOptional(t *testing.T) {
+	base := map[string]string{"SUPABASE_URL": "http://x", "SUPABASE_ANON_KEY": "k"}
+	c, err := Load(env(base))
+	if err != nil || c.GCSBucket != "" {
+		t.Fatalf("without GCS_BUCKET: %+v %v", c, err)
+	}
+	base["GCS_BUCKET"] = " gf_wish_image_test_bkt "
+	c, err = Load(env(base))
+	if err != nil || c.GCSBucket != "gf_wish_image_test_bkt" {
+		t.Fatalf("GCS_BUCKET not read: %+v %v", c, err)
+	}
+	base["GCS_SIGNING_SERVICE_ACCOUNT"] = " wishlist-runtime@example.iam.gserviceaccount.com "
+	c, err = Load(env(base))
+	if err != nil || c.GCSSigningAccount != "wishlist-runtime@example.iam.gserviceaccount.com" {
+		t.Fatalf("GCS_SIGNING_SERVICE_ACCOUNT not read: %+v %v", c, err)
+	}
+}
+
 // The service must never be configured with anything that bypasses row-level
 // security. These names are not read, so setting them has no effect.
 func TestLoad_IgnoresPrivilegedCredentials(t *testing.T) {

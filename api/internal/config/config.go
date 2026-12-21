@@ -16,14 +16,23 @@ type Config struct {
 	Port            string
 	SupabaseURL     string
 	SupabaseAnonKey string
+	// GCSBucket names the private bucket for item images. It is optional: when
+	// empty, image uploads answer 503 and everything else works.
+	GCSBucket string
+	// GCSSigningAccount names the service account that signs image URLs. Empty
+	// means the runtime's own account, read from the metadata server. Set it only
+	// for runs outside Cloud Run.
+	GCSSigningAccount string
 }
 
 // Load reads and validates the environment through getenv.
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
-		Port:            getenv("PORT"),
-		SupabaseURL:     strings.TrimRight(getenv("SUPABASE_URL"), "/"),
-		SupabaseAnonKey: getenv("SUPABASE_ANON_KEY"),
+		Port:              getenv("PORT"),
+		SupabaseURL:       strings.TrimRight(getenv("SUPABASE_URL"), "/"),
+		SupabaseAnonKey:   getenv("SUPABASE_ANON_KEY"),
+		GCSBucket:         strings.TrimSpace(getenv("GCS_BUCKET")),
+		GCSSigningAccount: strings.TrimSpace(getenv("GCS_SIGNING_SERVICE_ACCOUNT")),
 	}
 	if c.Port == "" {
 		c.Port = "8080"

@@ -1,7 +1,9 @@
 name: CI
 
-# Build and test only; nothing here deploys or needs cloud credentials.
-# Also called by deploy-cloud-run.yml so the deploy gate is the same checks.
+# Build and test. Nothing here deploys. The contract job alone uses Google Cloud,
+# keylessly through Workload Identity Federation, and only on develop or by hand.
+# Also called by deploy-cloud-run.yml so the deploy gate is the same checks; the
+# contract job is skipped there because the caller's event is not develop or a manual run.
 on:
   pull_request:
   push:
@@ -57,3 +59,70 @@ jobs:
       # SUPABASE_ANON_KEY are set, so this runs the unit tests only.
       - run: go test ./...
       - run: go build -trimpath -o /dev/null ./cmd/server
+
+  database:
+    name: Database constraint checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same CLI version as local development (see api/README.md).
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.7.0
+
+      # Starts the local stack (database only; the SQL checks need no other
+      # services) and applies every migration under supabase/migrations.
+      - run: supabase start --exclude gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      # Runs each SQL check in supabase/tests/*.sql against the local database.
+      - run: ./supabase/tests/run.sh
+
+  contract:
+    name: API contract (sandbox Supabase and test bucket)
+    # Only develop pushes and manual runs: the job creates users and rows in the
+    # sandbox and writes objects to the test bucket.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/develop') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: api
+    env:
+      SUPABASE_URL: ${{ vars.CONTRACT_SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.CONTRACT_SUPABASE_PUBLISHABLE_KEY }}
+      GCS_BUCKET: ${{ vars.CONTRACT_IMAGE_BUCKET }}
+      GCS_SIGNING_SERVICE_ACCOUNT: ${{ vars.CONTRACT_GCP_SERVICE_ACCOUNT }}
+      BASE_URL: http://127.0.0.1:18080
+      CONTRACT_IMAGES: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CONTRACT_GCP_SERVICE_ACCOUNT }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      # Start the API built from this commit, wait for it, run the suite, stop it.
+      - name: Run contract suite
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/server" ./cmd/server
+          PORT=18080 "$RUNNER_TEMP/server" > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 50); do
+            curl -fs http://127.0.0.1:18080/health >/dev/null 2>&1 && break
+            kill -0 "$pid" 2>/dev/null || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+            sleep 0.2
+          done
+          status=0
+          go test ./contract/ -count=1 -v || status=$?
+          kill "$pid" 2>/dev/null || true
+          if [ "$status" -ne 0 ]; then cat "$RUNNER_TEMP/server.log"; fi
+          exit "$status"

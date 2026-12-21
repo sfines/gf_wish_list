@@ -33,7 +33,7 @@
 ## 5. Rollout (each step needs the owner's separate approval)
 
 - [ ] 5.1 Buckets exist: `gf_wish_image_prd` (production) and `gf_wish_image_test_bkt` (tests), both US multi-region, with public access prevention and uniform access enabled. Grant the Cloud Run service account the two scoped roles on the production bucket
-- [ ] 5.2 Apply the migration to production
+- [x] 5.2 Apply the migration to production **Done 2026-12-21:** both migrations applied to production with owner approval, after API 0.2.0 (commit e09aa4a) was already live. Until then, delete item and delete wishlist would have failed with 500s. `supabase db push --dry-run --remote` now reports the database up to date.
 - [ ] 5.3 Set `GCS_BUCKET` and deploy the API, then the frontend, using the existing deploy workflow
 - [ ] 5.4 Verify in production with a disposable list: upload, view as visitor through the share link, replace, remove, confirm the plain bucket URL is denied and `image_path` is absent from responses
 - [ ] 5.5 Record the rollback target and the observed signing latency

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Generated from the OpenSpec artifacts; source digest 42d2a7d92f91c8f01da70a132b73caecae1a9c68a2cdfeaa8ab9f4ba7cad742f. -->
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest c648511aa4bf60260940eef3e194fe9126446247b65fe16b00ff00958c392f0a. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -7,27 +7,56 @@
 <meta name="color-scheme" content="light dark">
 <title>Add Item Image Validation | OpenSpec review</title>
 <style>
-:root { color-scheme:light dark; --bg:#f4f7fc; --card:#fff; --fg:#19243a; --line:#d1daea; --accent:#1549aa; }
-@media (prefers-color-scheme: dark) { :root { --bg:#101724; --card:#182335; --fg:#eaf0ff; --line:#3a4a66; --accent:#adc8ff; } }
-body { margin:0; font:1rem/1.6 system-ui,sans-serif; color:var(--fg); background:var(--bg); overflow-wrap:anywhere; }
-main { width:min(64rem,calc(100% - 2rem)); margin:1rem auto 3rem; }
-header,section { border:1px solid var(--line); border-radius:.8rem; background:var(--card); margin:1rem 0; padding:clamp(1rem,4vw,2rem); }
-header,#decisions { border-top:4px solid var(--accent); }
-h1,h2,h3,h4 { line-height:1.25; }
-a,summary { color:var(--accent); }
-.diagram,pre { max-width:100%; overflow:auto; }
-.diagram pre { min-width:28rem; }
-details { margin:.5rem 0 1rem; }
+  :root { color-scheme: light dark; --base:#f4f7fc; --panel:#fff; --ink:#182339; --muted:#465978; --line:#d2dae9; --accent:#1849a9; --soft:#eaf1ff; --alert:#a32119; --alert-bg:#ffebe8; }
+  @media (prefers-color-scheme: dark) { :root { --base:#101724; --panel:#182335; --ink:#eaf0ff; --muted:#bac8e4; --line:#3a4a66; --accent:#a9c5ff; --soft:#202f49; --alert:#ffd1ca; --alert-bg:#562821; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:1rem/1.6 system-ui,sans-serif; background:var(--base); color:var(--ink); overflow-wrap:anywhere; }
+  main { width:min(100% - 2rem, 65rem); margin:1.5rem auto 3rem; }
+  header, section { margin-block:1rem; padding:clamp(1rem,4vw,2rem); background:var(--panel); border:1px solid var(--line); border-radius:1rem; }
+  header, #decisions { border-top:4px solid var(--accent); }
+  h1,h2,h3,h4 { line-height:1.25; }
+  h1,h2 { margin:0 0 .65em; }
+  h1 { font-size:clamp(1.9rem,6vw,3rem); }
+  h3 { margin-top:1.65rem; }
+  p { max-width:78ch; }
+  ul,ol { padding-inline-start:1.35rem; }
+  li + li { margin-top:.55rem; }
+  a { color:var(--accent); }
+  code,pre { font:0.93em ui-monospace,monospace; }
+  code { background:var(--soft); padding:.13em .29em; border-radius:.24em; }
+  pre { max-width:100%; overflow:auto; padding:.8rem; }
+  .meta,.task-label { color:var(--muted); }
+  .breaking { color:var(--alert); background:var(--alert-bg); padding:.15em .35em; border-radius:.3em; }
+  .task-label { font-size:.78em; font-weight:650; background:var(--soft); padding:.12em .35em; border-radius:.25em; }
+  nav ul { display:flex; flex-wrap:wrap; column-gap:1.3rem; padding:0; list-style:none; }
+  nav li + li { margin-top:0; }
+  .diagram { max-width:100%; overflow-x:auto; border-radius:.6rem; border:1px solid var(--line); background:var(--soft); }
+  .diagram pre { margin:0; min-width:36rem; }
+  details { margin:.4rem 0 1.2rem; }
+  summary { cursor:pointer; color:var(--accent); }
 </style>
 <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
-<script>document.addEventListener('DOMContentLoaded',()=>{if(window.mermaid) mermaid.initialize({startOnLoad:true,theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'default'});});</script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+  });
+</script>
 </head>
-<body><main>
-<header><h1>Add Item Image Validation</h1><p><code>add-item-image-validation</code> · Strict validation passed · Generated 2026-12-20</p><p>
+<body>
+<main>
+<header>
+<h1>Add Item Image Validation</h1>
+<p class="meta"><code>add-item-image-validation</code> · Strict validation passed · Generated 2026-12-21</p>
+<p>
 Users need visual confirmation that images appear correctly on wishlist items, ensuring that OG images are fetched and displayed properly when items are added with URLs.
-</p><p><a href="proposal.md">Proposal</a> · <a href="specs/wishlist-items/spec.md">Delta</a> · <a href="tasks.md">Historical tasks</a></p></header>
+</p>
+<nav aria-label="Source documents"><ul><li><a href="./proposal.md">proposal.md</a></li><li><a href="./design.md">design.md</a></li><li><a href="./tasks.md">tasks.md</a></li><li><a href="./specs/wishlist-items/spec.md">spec.md</a></li></ul></nav>
+</header>
 <section id="decisions" aria-labelledby="decisions-heading"><h2 id="decisions-heading">Decisions needed</h2>
-<p>No implementation choices are introduced by this reconciliation. The change remains open for review; archiving is a separate decision.</p>
+<p>
+None. The decisions below describe existing behavior already reconciled in the delta spec.
+</p>
+
 </section>
 <section id="why" aria-labelledby="why-heading"><h2 id="why-heading">Why</h2>
 <p>
@@ -44,51 +73,66 @@ Users need visual confirmation that images appear correctly on wishlist items, e
 <ul>
 <li>Affected specs: wishlist-items</li>
 <li>Affected code: <code>src/components/WishlistView.tsx</code>, <code>src/components/figma/ImageWithFallback.tsx</code></li>
-</ul><p>This revision updates the delta only. No dependencies, infrastructure, secrets, or production behavior change.</p>
+</ul>
 </section>
 <section id="diagrams" aria-labelledby="diagrams-heading"><h2 id="diagrams-heading">Diagrams</h2>
-<h3>Sequence: render an item preview</h3><div class="diagram"><pre class="mermaid">sequenceDiagram
-  actor V as Visitor
-  participant W as &quot;WishlistView&quot;
-  participant I as &quot;ImageWithFallback&quot;
-  participant O as &quot;Image origin&quot;
-  V-&gt;&gt;W: View a wishlist item
-  W-&gt;&gt;I: Pass image URL, alt text and size
-  alt Image URL available
+<h3>Sequence: render an item preview</h3>
+<div class="diagram"><pre class="mermaid">sequenceDiagram
+  actor V as Viewer
+  participant W as WishlistView
+  participant I as ImageWithFallback
+  participant O as &quot;Image host&quot;
+  V-&gt;&gt;W: Open a wishlist
+  W-&gt;&gt;I: Pass image_url, alt text and 100 px size
+  alt image_url present
     I-&gt;&gt;O: Browser requests the image
-    O--&gt;&gt;I: Image bytes or an error
-    I--&gt;&gt;W: Show image or No Image placeholder
-  else Image URL missing
-    I--&gt;&gt;W: Show No Image placeholder
-  end</pre></div><details><summary>Diagram source</summary><pre>sequenceDiagram
-  actor V as Visitor
-  participant W as &quot;WishlistView&quot;
-  participant I as &quot;ImageWithFallback&quot;
-  participant O as &quot;Image origin&quot;
-  V-&gt;&gt;W: View a wishlist item
-  W-&gt;&gt;I: Pass image URL, alt text and size
-  alt Image URL available
+    O--&gt;&gt;I: Image or load error
+    I--&gt;&gt;V: Show image, or No Image after an error
+  else image_url missing
+    I--&gt;&gt;V: Show No Image placeholder
+  end</pre></div>
+<details><summary>Diagram source</summary><pre>sequenceDiagram
+  actor V as Viewer
+  participant W as WishlistView
+  participant I as ImageWithFallback
+  participant O as &quot;Image host&quot;
+  V-&gt;&gt;W: Open a wishlist
+  W-&gt;&gt;I: Pass image_url, alt text and 100 px size
+  alt image_url present
     I-&gt;&gt;O: Browser requests the image
-    O--&gt;&gt;I: Image bytes or an error
-    I--&gt;&gt;W: Show image or No Image placeholder
-  else Image URL missing
-    I--&gt;&gt;W: Show No Image placeholder
-  end</pre></details><h3>State: preview and fallback</h3><div class="diagram"><pre class="mermaid">stateDiagram-v2
-  [*] --&gt; Evaluate
-  Evaluate --&gt; Placeholder: No image URL
-  Evaluate --&gt; Image: Image URL available
-  Image --&gt; Placeholder: Image fails to load
-  Placeholder --&gt; Evaluate: Image URL changes
-  Image --&gt; Evaluate: Image URL changes</pre></div><details><summary>Diagram source</summary><pre>stateDiagram-v2
-  [*] --&gt; Evaluate
-  Evaluate --&gt; Placeholder: No image URL
-  Evaluate --&gt; Image: Image URL available
-  Image --&gt; Placeholder: Image fails to load
-  Placeholder --&gt; Evaluate: Image URL changes
-  Image --&gt; Evaluate: Image URL changes</pre></details><ul><li>Architecture omitted: no components or services are added, removed, or moved.</li><li>ER omitted: no data model, query, or authorization changes.</li><li>Class omitted: no new or changed types.</li></ul>
+    O--&gt;&gt;I: Image or load error
+    I--&gt;&gt;V: Show image, or No Image after an error
+  else image_url missing
+    I--&gt;&gt;V: Show No Image placeholder
+  end</pre></details>
+<h3>State: preview and fallback</h3>
+<div class="diagram"><pre class="mermaid">stateDiagram-v2
+  [*] --&gt; CheckSource
+  CheckSource --&gt; Placeholder: No image URL
+  CheckSource --&gt; Image: Image URL present
+  Image --&gt; Placeholder: Load error
+  Placeholder --&gt; CheckSource: Image URL changes
+  Image --&gt; CheckSource: Image URL changes</pre></div>
+<details><summary>Diagram source</summary><pre>stateDiagram-v2
+  [*] --&gt; CheckSource
+  CheckSource --&gt; Placeholder: No image URL
+  CheckSource --&gt; Image: Image URL present
+  Image --&gt; Placeholder: Load error
+  Placeholder --&gt; CheckSource: Image URL changes
+  Image --&gt; CheckSource: Image URL changes</pre></details>
+<p>
+<strong>Architecture diagram omitted:</strong> no components or services are added, moved, or removed.
+</p>
+<p>
+<strong>ER diagram omitted:</strong> no table, query, or authorization change; only the existing <code>items.image_url</code> value is read.
+</p>
+<p>
+<strong>Class diagram omitted:</strong> no new or changed types; <code>ImageWithFallback</code> keeps standard image props.
+</p>
 </section>
 <section id="requirements" aria-labelledby="requirements-heading"><h2 id="requirements-heading">Requirements</h2>
-<h3>wishlist-items</h3><h3>Purpose</h3>
+<h3><code>wishlist-items</code></h3>
+<h3>Purpose</h3>
 <p>
 Keep wishlist item previews legible and accessible when images are available, missing, or fail to load.
 </p>
@@ -132,13 +176,28 @@ The system SHALL provide alternative text for a rendered item image.
 </ul>
 </section>
 <section id="design" aria-labelledby="design-heading"><h2 id="design-heading">Design decisions</h2>
-<p>The revised delta describes existing behavior in <code>WishlistView</code> and <code>ImageWithFallback</code>. Retaining the old field, dimensions, and no-container wording would describe a different UI. No separate design artifact exists for this legacy change.</p>
+<ol>
+<li><strong>One fallback component, not per-view logic.</strong> <code>ImageWithFallback</code> takes standard <code>&lt;img&gt;</code> props. It renders the image when <code>src</code> is present and switches to a “No Image” placeholder when <code>src</code> is empty or the browser fires <code>onError</code>. It clears the error state whenever <code>src</code> changes, so selecting a new image retries rendering. *Alternatives:* inline error handling in each view (duplicated and drifts between views); hiding the failed image entirely (leaves an unexplained gap, which the old spec wording described and the current UI no longer does).</li>
+<li><strong>Fixed preview size set by the caller.</strong> <code>WishlistView</code> passes a 100 × 100 px size with <code>object-cover</code> and rounded corners, so images of any aspect ratio fill a consistent square without distortion. Size stays a caller concern so the carousel can reuse the component at its own size. *Alternative:* fixed size inside the component (simpler, but would not suit the carousel).</li>
+<li><strong>Alt text from the item title.</strong> The caller passes the item title as <code>alt</code>, falling back to “Item preview” when the title is empty, so screen readers announce the item rather than a file name. *Alternative:* empty <code>alt</code> treating the preview as decorative; rejected because the image is often the main way to recognize a product.</li>
+<li><strong>Log failures to the console only.</strong> A failed load is written to the browser console with its URL for debugging; no user-facing error or telemetry is added. *Alternative:* surfacing a toast per broken image, rejected as noisy for a common, harmless condition.</li>
+</ol>
 </section>
-<section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks, migration and rollback</h2>
-<p>The historical task labels remain unchanged; the revised delta is the source for the reviewed image behavior. This is a documentation-only revision, so there is no app deployment, data migration, or runtime rollback.</p>
+<section id="risks" aria-labelledby="risks-heading"><h2 id="risks-heading">Risks and mitigations; migration and rollback</h2>
+<h3>Risks and mitigations</h3>
+<ul>
+<li><strong>Placeholder size can differ from the image size.</strong> The placeholder fills its parent rather than receiving the caller&#x27;s style, so in <code>WishlistView</code> it is not guaranteed to occupy the same 100 × 100 px square, and the row can shift when an image fails. → The spec does not require a fixed placeholder size; passing the size to the placeholder is a small follow-up if layout stability matters.</li>
+<li><strong>The placeholder has no accessible name.</strong> Only a rendered image gets <code>alt</code>; the “No Image” text is visible but not tied to the item title. → Acceptable under the current spec; revisit with the accessibility requirement if needed.</li>
+<li><strong>External images can be slow or blocked.</strong> Item images are loaded directly from third-party hosts, so a host that is down or blocks hotlinking produces the placeholder. → This is the intended degradation; storing image copies is out of scope.</li>
+<li><strong>Test coverage is thinner than the historical task list implies.</strong> No unit test exercises <code>ImageWithFallback</code> directly and no screenshot-based visual regression tests exist, although historical task 1.5 is checked. Behavior is covered indirectly by component and Playwright tests. → Add focused tests for the missing-URL, load-error, retry-on-new-URL, and alt-text cases before relying on this as a regression guard.</li>
+</ul>
+<h3>Migration and rollback</h3>
+<p>
+Not applicable: the behavior is already implemented and deployed with the frontend, and this change adds only planning documentation. There is no data, configuration, or deployment change to roll back.
+</p>
 </section>
 <section id="tasks" aria-labelledby="tasks-heading"><h2 id="tasks-heading">Tasks</h2>
-<p>5 of 5 historical tasks complete.</p><h3>1. Implementation</h3>
+<p>5 of 5 tasks complete.</p>
 <ul>
 <li class="task"><span class="task-label">Done</span> 1.1 Verify OG image fetching works when adding items with URLs</li>
 <li class="task"><span class="task-label">Done</span> 1.2 Ensure image container displays correctly for items with ogImageUrl</li>
@@ -147,4 +206,6 @@ The system SHALL provide alternative text for a rendered item image.
 <li class="task"><span class="task-label">Done</span> 1.5 Add visual regression tests for image display scenarios</li>
 </ul>
 </section>
-</main></body></html>
+</main>
+</body>
+</html>

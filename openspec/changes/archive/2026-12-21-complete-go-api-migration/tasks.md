@@ -27,4 +27,6 @@
 
 ## Workflow follow-up
 
+- **Post-deployment review, 2026-12-21: accepted by the project owner.** Checked against production: API `wishlist-api-00005-2mv` at commit `0aaf721` with a matching `/version`; share link 200; frontend `wishlist-app-00005-46r` 200 and calling only the Go API; no hosted functions; KV table absent; `claim_item` present. Known gap, accepted by the owner: the 44/44 contract run used a candidate built from the pre-merge working tree (`8598761-dirty`), not the `0aaf721` image now serving. Browser acceptance is recorded as owner attestation only, without outcome details. The owner's acceptance overrides the spec's evidence standard for this change.
+
 - After production acceptance, cleanup, and review, archive the original change and this follow-up through the project's separate archive workflow. Verify the resulting contract and operational capability specs are both preserved.

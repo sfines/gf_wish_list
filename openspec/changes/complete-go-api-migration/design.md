@@ -14,9 +14,11 @@ The December 12 [production workflow run](https://github.com/sfines/gf_wish_list
 
 ## Decisions needed
 
-- **Test environment:** The project owner approves an isolated Supabase project with disposable data in the same region. Recommended: use the existing approved sandbox if available, apply the repository migrations there, allow immediate confirmation only there, and use two controlled disposable accounts and real test inboxes for production browser smoke. If either environment is unavailable, stop at that gate rather than testing with customer data.
-- **Observation window:** The project owner confirms the duration. Recommended: seven consecutive days from the first recorded production acceptance, with complete logs, no unexpected application traffic to the legacy endpoints, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it.
-- **Region changes:** Keep the deployed service locations unless the comparison shows a repeatable improvement and the maintainer explicitly approves moving the API. Recommended: use `us-west2` as the candidate baseline and `us-west1` as the comparison; do not move `wishlist-app` as part of that decision.
+- **Test environment — recorded:** Reuse a suitable, already approved isolated Supabase sandbox in the same region as production Supabase. If none is available, stop and ask the project owner before provisioning one. Use disposable data and leave production Auth settings unchanged. Use controlled disposable accounts and real test inboxes for production browser checks; if unavailable, stop rather than testing with customer data.
+- **Observation window — recorded:** Require seven consecutive stable days from recorded production acceptance, with complete logs, no unexpected application traffic to the legacy endpoints, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it. The existing recovery and retirement approval gates still apply.
+- **API region choice — deferred:** Do not move either the Go API or the frontend. Compare `us-west2` with `us-west1` only if legacy Auth verification still makes the round trip. Record the results; any later decision to move the API requires separate approval.
+
+These decisions update the plan only. They do not authorize provisioning, migration execution, deployment, traffic changes, region moves, function deletion, or the table drop. Ask the project owner separately at the applicable approval gates.
 
 ## Decisions
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest 858d0908700c7080624a13efb1835c3fd92c7787561d9d6bfc3a78224c70a8d2. -->
+<!-- Generated from proposal.md, design.md, tasks.md and the spec delta; source digest e74166d6ac2a7e7c84d14e61fc035f07b4d03d41ca1e9683f67068fb24099051. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -54,12 +54,15 @@ The <code>refactor-api-to-go</code> checklist still has three open items: deploy
 </header>
 <section id="decisions" aria-labelledby="decisions-heading"><h2 id="decisions-heading">Decisions needed</h2>
 <ul>
-<li><strong>Test environment:</strong> The project owner approves an isolated Supabase project with disposable data in the same region. Recommended: use the existing approved sandbox if available, apply the repository migrations there, allow immediate confirmation only there, and use two controlled disposable accounts and real test inboxes for production browser smoke. If either environment is unavailable, stop at that gate rather than testing with customer data.</li>
-<li><strong>Observation window:</strong> The project owner confirms the duration. Recommended: seven consecutive days from the first recorded production acceptance, with complete logs, no unexpected application traffic to the legacy endpoints, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it.</li>
-<li><strong>Region changes:</strong> Keep the deployed service locations unless the comparison shows a repeatable improvement and the maintainer explicitly approves moving the API. Recommended: use <code>us-west2</code> as the candidate baseline and <code>us-west1</code> as the comparison; do not move <code>wishlist-app</code> as part of that decision.</li>
+<li><strong>Test environment — recorded:</strong> Reuse a suitable, already approved isolated Supabase sandbox in the same region as production Supabase. If none is available, stop and ask the project owner before provisioning one. Use disposable data and leave production Auth settings unchanged. Use controlled disposable accounts and real test inboxes for production browser checks; if unavailable, stop rather than testing with customer data.</li>
+<li><strong>Observation window — recorded:</strong> Require seven consecutive stable days from recorded production acceptance, with complete logs, no unexpected application traffic to the legacy endpoints, and no unresolved migration-related regressions. Any rollback, material regression, or telemetry gap resets the window. Workflow success alone does not start it. The existing recovery and retirement approval gates still apply.</li>
+<li><strong>API region choice — deferred:</strong> Do not move either the Go API or the frontend. Compare <code>us-west2</code> with <code>us-west1</code> only if legacy Auth verification still makes the round trip. Record the results; any later decision to move the API requires separate approval.</li>
 </ul>
-<h3>Generate a reply with your decisions</h3>
-<p id="form-help">Choose an answer for each open item, then copy the prompt into your OpenCode conversation. Recommended choices are preselected. This form runs locally in your browser; it does not send anything, deploy anything, or grant production approval.</p>
+<p>
+These decisions update the plan only. They do not authorize provisioning, migration execution, deployment, traffic changes, region moves, function deletion, or the table drop. Ask the project owner separately at the applicable approval gates.
+</p>
+<h3>Generate a reply to revise your decisions</h3>
+<p id="form-help">Your recorded choices are preselected, including the deferred region decision. Change any choice you want to revisit, then copy the prompt into your OpenCode conversation. This form runs locally; it does not send anything, deploy anything, or grant production approval.</p>
 <style>
   .decision-form { display:grid; gap:.9rem; }
   .decision-form fieldset { min-width:0; margin:0; padding:.75rem 1rem 1rem; border:1px solid var(--line); border-radius:.65rem; }
@@ -106,7 +109,7 @@ The <code>refactor-api-to-go</code> checklist still has three open items: deploy
     <select id="region-choice">
       <option value="recommend">Keep the deployment as-is; bring me a recommendation only if the comparison shows a repeatable improvement (recommended)</option>
       <option value="stay">Keep the current region for this change, regardless of the comparison</option>
-      <option value="pause">Leave any region decision open and do not move the API</option>
+      <option value="pause" selected>Leave any region decision open and do not move the API (recorded)</option>
     </select>
     <p>Compare <code>us-west2</code> with <code>us-west1</code> only if legacy Auth verification still makes the round trip. The frontend does not move.</p>
   </fieldset>
@@ -199,9 +202,9 @@ The <code>refactor-api-to-go</code> checklist still has three open items: deploy
 </section>
 <section id="changes" aria-labelledby="changes-heading"><h2 id="changes-heading">What changes</h2>
 <ul>
-<li><strong>4.2 — Verify the deployed API.</strong> Inventory the serving revisions and the <code>claim_item</code> migration, reuse the existing deploy workflow and script, and run the complete HTTP contract against the same Go image digest on Cloud Run with isolated Supabase test fixtures. Compare the real Supabase Auth verification round trip from <code>us-west2</code> and <code>us-west1</code> when legacy-signed tokens are still in use.</li>
+<li><strong>4.2 — Verify the deployed API.</strong> Inventory the serving revisions and the <code>claim_item</code> migration, reuse the existing deploy workflow and script, and run the complete HTTP contract against the same Go image digest on Cloud Run using a suitable, already approved Supabase sandbox in the same region as production Supabase. Stop and ask before provisioning a sandbox if none is suitable. Compare Auth verification from <code>us-west2</code> and <code>us-west1</code> only if the legacy round trip still applies; do not move either service.</li>
 <li><strong>5.1 — Verify or finish frontend cutover.</strong> Confirm the production frontend targets the verified Go service through its build-time <code>VITE_API_URL</code>; promote a matching build only if needed. Verify sign-up, sign-in, wishlist and item management, anonymous share preview and claim/release, image selection, and follow/unfollow. Record a tested rollback target.</li>
-<li><strong>5.2 — Retire the legacy stack.</strong> After a stable observation period and explicit approval from the sole developer and project owner, remove the hosted <code>server</code> and <code>make-server-a8f4bfaf</code> Edge Functions, their repository code and config, and the legacy-only <code>public.kv_store_a8f4bfaf</code> table via a new migration. Back up and rehearse recovery before removal; verify no Deno-related frontend type errors remain and the test suite passes.</li>
+<li><strong>5.2 — Retire the legacy stack.</strong> After seven consecutive stable days from recorded production acceptance and explicit approval from the sole developer and project owner, remove the hosted <code>server</code> and <code>make-server-a8f4bfaf</code> Edge Functions, their repository code and config, and the legacy-only <code>public.kv_store_a8f4bfaf</code> table via a new migration. Back up and rehearse recovery before removal; verify no Deno-related frontend type errors remain and the test suite passes.</li>
 <li><strong class="breaking">BREAKING (retired endpoints only):</strong> The project owner confirms there are no legacy API consumers, so this is a full cutover to Go. No client migration, compatibility period for legacy consumers, or team sign-off is needed. The retired endpoints stop serving requests; existing share URLs on the production frontend and the Go API request/response contract do not change.</li>
 </ul>
 </section>
@@ -555,14 +558,14 @@ Legacy endpoints and their backing store SHALL remain available for rollback unt
 <ul>
 <li class="task"><span class="task-label">Pending</span> 1.1 Confirm the production and isolated test project IDs, current service revisions, image digests, actual regions, build-time API origin and public health/version. Verify production migration history and <code>claim_item</code>; if absent, stop at a reviewed prerequisite migration with separate operator approval. Save a redacted baseline and compatible rollback pair.</li>
 <li class="task"><span class="task-label">Pending</span> 1.2 Use the existing production deployment workflow and reconcile the manual API script only where needed to target an explicit project, service, region and immutable image safely. Verify any script changes with shell syntax checks and a candidate-only rehearsal; demonstrate that the production application cannot be switched by the candidate step.</li>
-<li class="task"><span class="task-label">Pending</span> 1.3 Deploy the serving or intended API image digest on Cloud Run against the isolated Supabase schema. Verify its digest and project match the plan, then run the full <code>api/contract/</code> suite directly with the hosted endpoints. Record a non-skipped pass and remove disposable fixtures or their test environment; do not change production email settings.</li>
-<li class="task"><span class="task-label">Pending</span> 1.4 Compare the legacy Auth verification round trip in <code>us-west2</code> and <code>us-west1</code> with comparable probes and a controlled session, or record evidence that the live signing mode no longer uses that round trip. Record sample counts, warm p50/p95 and errors, and retain the current deployment region absent a separately approved move. Remove temporary probes.</li>
+<li class="task"><span class="task-label">Pending</span> 1.3 Reuse a suitable, already approved isolated Supabase sandbox in the same region as production Supabase. If none is available, stop and ask the owner before provisioning one. With separate approval to deploy the candidate, verify the serving or intended API image digest and sandbox project match the plan, then run <code>api/contract/</code> against the hosted candidate with disposable fixtures. Record a non-skipped pass and clean up the disposable fixtures; do not change production Auth settings.</li>
+<li class="task"><span class="task-label">Pending</span> 1.4 Compare the legacy Auth verification round trip in <code>us-west2</code> and <code>us-west1</code> with comparable probes and a controlled session, or record evidence that the live signing mode no longer uses that round trip. Record sample counts, warm p50/p95 and errors, and remove temporary probes. Leave the region decision open and do not move the API or frontend.</li>
 </ul>
 <h3>2. Accept the production frontend (original 5.1)</h3>
 <ul>
 <li class="task"><span class="task-label">Pending</span> 2.1 Rehearse the browser checklist against the isolated release and document the expected production API origin and rollback pair. Confirm the existing production bundle points to the verified API or, with approval if necessary, promote the API first and build/deploy the frontend with its <code>VITE_API_URL</code>. Verify <code>/version</code> and the deployed browser network path before running user flows.</li>
 <li class="task"><span class="task-label">Pending</span> 2.2 Run controlled production browser acceptance: sign up and sign in, create/edit/delete a wishlist, add/delete an item, select an image, open an existing test share link as a visitor, claim/release, and follow/unfollow as another user. Record the build, outcomes and absence of calls to the old API; clean up dedicated fixtures. Roll back the matched pair if a new promotion fails.</li>
-<li class="task"><span class="task-label">Pending</span> 2.3 Record the project owner&#x27;s approved observation period beginning with successful production acceptance. The owner confirms there are no legacy consumers to migrate or notify. Check legacy endpoint telemetry for unexpected application traffic, and reset the window on a telemetry gap, rollback or material regression. Document the no-blockers decision without interpreting scanner traffic as application use.</li>
+<li class="task"><span class="task-label">Pending</span> 2.3 Record seven consecutive stable days beginning with recorded production acceptance. The owner confirms there are no legacy consumers to migrate or notify. Check legacy endpoint telemetry for unexpected application traffic, and reset the window on a telemetry gap, rollback or material regression. Document the no-blockers decision without interpreting scanner traffic as application use.</li>
 </ul>
 <h3>3. Retire legacy functions and storage (original 5.2)</h3>
 <ul>

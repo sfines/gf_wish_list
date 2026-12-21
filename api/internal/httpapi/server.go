@@ -98,8 +98,8 @@ func segments(path string) []string {
 func (s *Server) match(segs []string) (methods, params, string) {
 	n := len(segs)
 	switch {
-	case n == 1 && segs[0] == "healthz":
-		return methods{"GET": {h: s.healthz}}, nil, "/healthz"
+	case n == 1 && segs[0] == "health":
+		return methods{"GET": {h: s.health}}, nil, "/health"
 	case n == 1 && segs[0] == "version":
 		return methods{"GET": {h: s.version}}, nil, "/version"
 	case n == 1 && segs[0] == "signup":

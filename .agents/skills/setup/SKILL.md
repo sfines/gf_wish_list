@@ -50,7 +50,7 @@ It is idempotent and takes a few seconds once the pnpm store is warm. It:
 E2E tests run in Chromium and Firefox (`--project=chromium` or `--project=firefox` to pick one; `PW_CHANNEL=chrome` runs the Chromium project in an installed Google Chrome). They sign up real users, so run them against a **throwaway** Supabase, never your own stack's data and never production. A setup that keeps your stack safe:
 
 1. Make a scratch directory, `supabase init` in it, give it its own `project_id`, shift every port in `supabase/config.jsonc` by 1000, copy this repo's `supabase/migrations/` into it, and `supabase start -x studio,realtime,storage-api,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor,postgres-meta` (Auth, REST and Postgres are all the app needs). Its API is then `http://127.0.0.1:55321`; the local anon key is the same as the one the app already contains.
-2. Run the Go API against it on a **free** port: `SUPABASE_URL=http://127.0.0.1:55321 SUPABASE_ANON_KEY=<anon key> PORT=18088 go run ./cmd/server`. Check the port first (`lsof -iTCP:18088`): another process on 8080 will answer `/healthz` with a 404 and the symptom is a wall of failing tests.
+2. Run the Go API against it on a **free** port: `SUPABASE_URL=http://127.0.0.1:55321 SUPABASE_ANON_KEY=<anon key> PORT=18088 go run ./cmd/server`. Check the port first (`lsof -iTCP:18088`): another process on 8080 will answer `/health` with a 404 and the symptom is a wall of failing tests.
 3. Run the dev server pointed at both: `VITE_API_URL=http://127.0.0.1:18088 VITE_SUPABASE_URL=http://127.0.0.1:55321 pnpm exec vite --port 5173 --strictPort --host localhost`.
 4. `BASE_URL=http://localhost:5173 pnpm test:e2e`.
 

@@ -28,6 +28,8 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
-    exclude: ["tests/**", "node_modules/**"],
+    // .delta/ holds other worktrees of this repo, each with its own tests and
+    // node_modules; only this checkout's tests belong to this run.
+    exclude: ["tests/**", "node_modules/**", ".delta/**"],
   },
 });

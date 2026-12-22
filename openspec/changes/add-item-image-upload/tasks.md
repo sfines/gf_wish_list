@@ -23,12 +23,12 @@
 
 ## 4. Frontend
 
-- [ ] 4.1 Add `uploadItemImage` and `deleteItemImage` to `src/utils/api.ts` with typed errors for the new statuses
-- [ ] 4.2 Add the file chooser, browser-side type and size check, preview and remove/replace controls to `WishlistItemDialog`, shown only when the item has no external image
-- [ ] 4.3 Run create then upload in `WishlistView.handleAddItem`, keep the item on upload failure and show the cause
-- [ ] 4.4 Stop the edit form sending an unchanged `image_url` for an item with an uploaded image
-- [ ] 4.5 Add component tests for the dialog and the add/edit flows; extend the Playwright tests with a fixture image
-- [ ] 4.6 Run `pnpm test`, `pnpm build` and `pnpm typecheck` and confirm no new diagnostics against the baseline
+- [x] 4.1 Add `uploadItemImage` and `deleteItemImage` to `src/utils/api.ts` with typed errors for the new statuses **Done:** `uploadItemImage`, `deleteItemImage`, `checkItemImageFile` (same limits as the API) and `itemImageErrorMessage` (409, 413, 415, 422, 503 mapped to user messages) in `src/utils/api.ts`. `updateItem` and `addItem` skip the Open Graph lookup when `noImageLookup` is set, so no link image is written next to a photo.
+- [x] 4.2 Add the file chooser, browser-side type and size check, preview and remove/replace controls to `WishlistItemDialog`, shown only when the item has no external image **Done:** `WishlistItemDialog` has a Photo section: file chooser with type and size checks, preview, Replace, Remove and Keep, and "Upload a photo instead" to clear a link. The link carousel is hidden while a photo is kept or chosen, and the file chooser is hidden while a link is used.
+- [x] 4.3 Run create then upload in `WishlistView.handleAddItem`, keep the item on upload failure and show the cause **Done:** `WishlistView.handleAddItem` creates the item without a link, uploads the photo, and keeps the item if the upload fails. The owner sees "Item added, but its photo was not saved" with the cause.
+- [x] 4.4 Stop the edit form sending an unchanged `image_url` for an item with an uploaded image **Done:** the edit form never sends `image_url` for an uploaded item, and the Open Graph lookup is skipped for it. Saving a title leaves the upload alone. Covered by `WishlistView.photo.test.tsx`.
+- [x] 4.5 Add component tests for the dialog and the add/edit flows; extend the Playwright tests with a fixture image **Done:** `WishlistItemDialog.photo.test.tsx` (8 tests) and `WishlistView.photo.test.tsx` (5 tests); `tests/item-photo.spec.ts` with `tests/fixtures/photo.png`, run in Chromium against the local stack with the test bucket. Full Chromium suite: 23 of 23 pass.
+- [x] 4.6 Run `pnpm test`, `pnpm build` and `pnpm typecheck` and confirm no new diagnostics against the baseline **Done:** `pnpm test` 141 of 141 pass (was 128); `pnpm build` succeeds; `pnpm typecheck` reports the same 3 errors as before the change (ResetPassword.test, WishlistDashboard, WishlistView.follow.test), none in the new code.
 
 ## 5. Rollout (each step needs the owner's separate approval)
 

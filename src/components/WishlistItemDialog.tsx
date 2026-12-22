@@ -12,6 +12,7 @@ import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { ImageSelectionCarousel } from "./ImageSelectionCarousel";
 import { fetchOgImage } from "../utils/fetchOgImage";
+import { ITEM_IMAGE_TYPES, checkItemImageFile } from "../utils/api";
 
 export interface WishlistItemFormData {
     url: string;
@@ -19,6 +20,12 @@ export interface WishlistItemFormData {
     description: string;
     image_url?: string;
     image_urls?: string[];
+    // A photo chosen to upload. The parent uploads it after saving the item.
+    image_file?: File | null;
+    // The owner asked to remove the item's uploaded photo.
+    remove_image?: boolean;
+    // Whether the item has an uploaded photo (set only when editing).
+    image_uploaded?: boolean;
 }
 
 interface WishlistItemDialogProps {
@@ -47,10 +54,25 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
     const [previewImages, setPreviewImages] = useState<string[]>(
         initial?.image_urls || []
     );
-    const [selectedImage, setSelectedImage] = useState(initial?.image_url || "");
+    // An uploaded item's signed URL is not a link to keep: it is never offered
+    // back as the item's external image.
+    const [selectedImage, setSelectedImage] = useState(
+        initial?.image_uploaded ? "" : initial?.image_url || ""
+    );
+    const [file, setFile] = useState<File | null>(null);
+    const [filePreview, setFilePreview] = useState("");
+    const [fileError, setFileError] = useState("");
+    const [removeRequested, setRemoveRequested] = useState(false);
     const [isFetchingImages, setIsFetchingImages] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [debouncedUrl, setDebouncedUrl] = useState("");
+
+    // A photo the owner keeps: the item has one and it was not removed or replaced.
+    const keepsUpload = initial?.image_uploaded === true && !removeRequested && !file;
+    // Something is shown as the photo: a new file, or the kept upload.
+    const hasPhoto = file !== null || keepsUpload;
+    // A linked image: the one the item has or the carousel selected, and no photo.
+    const hasLink = !file && !keepsUpload && selectedImage !== "";
 
     // Debounce URL for image fetching
     useEffect(() => {
@@ -60,6 +82,17 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
 
         return () => clearTimeout(timer);
     }, [url]);
+
+    // Preview the chosen file, and release the object URL when it changes.
+    useEffect(() => {
+        if (!file) {
+            setFilePreview("");
+            return;
+        }
+        const objectUrl = URL.createObjectURL(file);
+        setFilePreview(objectUrl);
+        return () => URL.revokeObjectURL(objectUrl);
+    }, [file]);
 
     // Fetch images logic
     useEffect(() => {
@@ -73,6 +106,9 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
             // Let's stick to the requested parity: "Unify...".
             // If I change URL in Edit, I expect new images.
             // Let's allow fetching if URL is different from initial or if it's add mode.
+
+            // An item with an uploaded photo has no link images to choose from.
+            if (initial?.image_uploaded) return;
 
             const isAddMode = mode === "add";
             const hasUrlChanged = initial ? url !== initial.url : true;
@@ -117,6 +153,20 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
         fetchImages();
     }, [debouncedUrl, mode, initial]); // removed previewImages rely
 
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const chosen = e.target.files?.[0];
+        if (!chosen) return;
+        const problem = checkItemImageFile(chosen);
+        if (problem) {
+            setFileError(problem);
+            return;
+        }
+        setFileError("");
+        setRemoveRequested(false);
+        setSelectedImage("");
+        setFile(chosen);
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
@@ -127,6 +177,9 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
                 description,
                 image_url: selectedImage,
                 image_urls: previewImages,
+                image_file: file,
+                remove_image: removeRequested && !file,
+                image_uploaded: initial?.image_uploaded,
             });
             // Don't close here, parent handles it or we close on success? 
             // Parent usually closes.
@@ -155,26 +208,114 @@ function ItemForm({ mode, initialData, onSubmit }: ItemFormProps) {
                 </div>
 
                 {/* Carousel */}
+                {!hasPhoto && (
+                    <div className="grid grid-cols-4 items-start gap-4">
+                        <Label className="text-right pt-2">
+                            Image {previewImages.length > 0 && `(${previewImages.length})`}
+                        </Label>
+                        <div className="col-span-3">
+                            {isFetchingImages ? (
+                                <div className="text-sm text-muted-foreground py-2">
+                                    Loading images...
+                                </div>
+                            ) : previewImages.length > 0 ? (
+                                <ImageSelectionCarousel
+                                    images={previewImages}
+                                    selectedImage={selectedImage}
+                                    onSelect={(image) => {
+                                        setFile(null);
+                                        setFileError("");
+                                        setSelectedImage(image);
+                                    }}
+                                />
+                            ) : url ? (
+                                <div className="text-sm text-muted-foreground py-2">
+                                    {mode === 'add' ? "No images found" : "No images available"}
+                                </div>
+                            ) : null}
+                        </div>
+                    </div>
+                )}
+
+                {/* Photo: a file the owner uploads instead of a linked image. */}
                 <div className="grid grid-cols-4 items-start gap-4">
-                    <Label className="text-right pt-2">
-                        Image {previewImages.length > 0 && `(${previewImages.length})`}
+                    <Label htmlFor="item-photo" className="text-right pt-2">
+                        Photo
                     </Label>
-                    <div className="col-span-3">
-                        {isFetchingImages ? (
-                            <div className="text-sm text-muted-foreground py-2">
-                                Loading images...
+                    <div className="col-span-3 space-y-2">
+                        {hasLink ? (
+                            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <span>A linked image is used. Clear it to upload a photo instead.</span>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setSelectedImage("")}
+                                >
+                                    Upload a photo instead
+                                </Button>
                             </div>
-                        ) : previewImages.length > 0 ? (
-                            <ImageSelectionCarousel
-                                images={previewImages}
-                                selectedImage={selectedImage}
-                                onSelect={setSelectedImage}
-                            />
-                        ) : url ? (
-                            <div className="text-sm text-muted-foreground py-2">
-                                {mode === 'add' ? "No images found" : "No images available"}
-                            </div>
-                        ) : null}
+                        ) : (
+                            <>
+                                {hasPhoto && (
+                                    <img
+                                        src={file ? filePreview : initial?.image_url}
+                                        alt="Photo preview"
+                                        className="h-24 w-24 object-cover rounded-md"
+                                    />
+                                )}
+                                {removeRequested && !file && (
+                                    <p className="text-sm text-muted-foreground">
+                                        The photo will be removed when you save.
+                                    </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Input
+                                        id="item-photo"
+                                        type="file"
+                                        aria-label="Photo file"
+                                        accept={ITEM_IMAGE_TYPES.join(",")}
+                                        onChange={handleFileChange}
+                                        className="max-w-xs"
+                                    />
+                                    {file && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setFile(null)}
+                                        >
+                                            Clear photo
+                                        </Button>
+                                    )}
+                                    {keepsUpload && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setRemoveRequested(true)}
+                                        >
+                                            Remove photo
+                                        </Button>
+                                    )}
+                                    {removeRequested && !file && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setRemoveRequested(false)}
+                                        >
+                                            Keep photo
+                                        </Button>
+                                    )}
+                                </div>
+                                {fileError && (
+                                    <p role="alert" className="text-sm text-red-600">
+                                        {fileError}
+                                    </p>
+                                )}
+                            </>
+                        )}
                     </div>
                 </div>
 

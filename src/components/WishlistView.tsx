@@ -42,6 +42,9 @@ import {
   followWishlist,
   unfollowWishlist,
   getFollowingStatus,
+  uploadItemImage,
+  deleteItemImage,
+  itemImageErrorMessage,
 } from "../utils/api";
 import { toast } from "sonner";
 import { notifyApiError } from "../utils/notifyApiError";
@@ -69,6 +72,7 @@ interface WishlistItem {
   claimed: boolean;
   image_url?: string;
   image_urls?: string[];
+  image_uploaded?: boolean;
 }
 
 interface Wishlist {
@@ -172,22 +176,38 @@ export function WishlistView({
     if (!accessToken) return;
 
     try {
+      // A chosen photo replaces any link: the item is created without one, then
+      // the photo is uploaded. Without a photo the link lookup runs as before.
+      const file = data.image_file ?? null;
       const newItem = await addItem(accessToken, wishlist.id, {
         url: data.url,
         title: data.title,
         description: data.description,
-        image_url: data.image_url,
-        image_urls: data.image_urls,
+        image_url: file ? undefined : data.image_url,
+        image_urls: file ? [] : data.image_urls,
+        ...(file ? { noImageLookup: true } : {}),
       });
       console.log("New Item Added:", newItem);
+
+      // If the upload fails, the item stays and the owner can retry from edit.
+      let saved = newItem;
+      let photoError: string | null = null;
+      if (file) {
+        try {
+          saved = await uploadItemImage(accessToken, wishlist.id, newItem.id, file);
+        } catch (error) {
+          console.error("Error uploading item photo:", error);
+          photoError = itemImageErrorMessage(error);
+        }
+      }
 
       if (onUpdate) {
         const updatedWishlist = {
           ...wishlist,
           items: [
             {
-              ...newItem,
-              addedAt: newItem.created_at || new Date().toISOString(),
+              ...saved,
+              addedAt: saved.created_at || new Date().toISOString(),
             },
             ...(wishlist.items || []),
           ],
@@ -196,7 +216,13 @@ export function WishlistView({
       }
 
       setIsAddDialogOpen(false);
-      toast.success("Item added to wishlist!");
+      if (photoError) {
+        toast.error("Item added, but its photo was not saved", {
+          description: photoError,
+        });
+      } else {
+        toast.success("Item added to wishlist!");
+      }
     } catch (error) {
       console.error("Error adding item:", error);
       notifyApiError(error, "Failed to add item");
@@ -207,23 +233,37 @@ export function WishlistView({
     if (!editingItem || !accessToken) return;
 
     try {
-      const updatedItem = await updateItem(
-        accessToken,
-        wishlist.id,
-        editingItem.id,
-        {
-          title: data.title,
-          url: data.url,
-          description: data.description,
-          image_url: data.image_url,
+      const file = data.image_file ?? null;
+      // An item with an uploaded photo is never sent a link image: the API
+      // refuses one while a photo exists, and a signed URL must not be echoed back.
+      const keepsImageFields = !editingItem.image_uploaded && !file;
+      if (data.remove_image) {
+        await deleteItemImage(accessToken, wishlist.id, editingItem.id);
+      }
+      let saved = await updateItem(accessToken, wishlist.id, editingItem.id, {
+        title: data.title,
+        url: data.url,
+        description: data.description,
+        ...(keepsImageFields
+          ? { image_url: data.image_url }
+          : { noImageLookup: true }),
+      });
+
+      let photoError: string | null = null;
+      if (file) {
+        try {
+          saved = await uploadItemImage(accessToken, wishlist.id, editingItem.id, file);
+        } catch (error) {
+          console.error("Error uploading item photo:", error);
+          photoError = itemImageErrorMessage(error);
         }
-      );
+      }
 
       if (onUpdate) {
         const updatedWishlist = {
           ...wishlist,
           items: wishlist.items.map((item) =>
-            item.id === editingItem.id ? updatedItem : item
+            item.id === editingItem.id ? saved : item
           ),
         };
         onUpdate(updatedWishlist);
@@ -231,7 +271,13 @@ export function WishlistView({
 
       setEditingItem(null);
       setIsEditDialogOpen(false);
-      toast.success("Item updated!");
+      if (photoError) {
+        toast.error("Item updated, but its photo was not saved", {
+          description: photoError,
+        });
+      } else {
+        toast.success("Item updated!");
+      }
     } catch (error) {
       console.error("Error updating item:", error);
       notifyApiError(error, "Failed to update item");
@@ -598,6 +644,7 @@ export function WishlistView({
               description: editingItem.description,
               image_url: editingItem.image_url,
               image_urls: editingItem.image_urls,
+              image_uploaded: editingItem.image_uploaded,
             }
             : undefined
         }

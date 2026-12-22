@@ -168,7 +168,7 @@ async function buildApiError(response: Response): Promise<ApiError> {
 interface RequestOptions {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: BodyInit;
 }
 
 /**
@@ -321,8 +321,22 @@ export async function addItem(
     title?: string;
     image_url?: string;
     image_urls?: string[];
+    // Set when a photo will be uploaded: the item must not get a link image.
+    noImageLookup?: boolean;
   }
 ) {
+  const { noImageLookup, ...fields } = item;
+  if (noImageLookup) {
+    return request(`/wishlists/${wishlistId}/items`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(fields),
+    });
+  }
+
   // Fetch OG image client-side before sending to API
   let image_url = item.image_url || "";
   let image_urls: string[] = item.image_urls || [];
@@ -383,8 +397,28 @@ export async function updateItem(
   accessToken: string,
   wishlistId: string,
   itemId: string,
-  updates: { title?: string; url?: string; description?: string; image_url?: string }
+  updates: {
+    title?: string;
+    url?: string;
+    description?: string;
+    image_url?: string;
+    // Set for an item with an uploaded photo: send only the fields given, and
+    // never a link image, which the API refuses while a photo exists.
+    noImageLookup?: boolean;
+  }
 ) {
+  if (updates.noImageLookup) {
+    const { noImageLookup, ...fields } = updates;
+    return request(`/wishlists/${wishlistId}/items/${itemId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(fields),
+    });
+  }
+
   // Fetch OG image client-side if URL changed
   let image_url: string | undefined = updates.image_url;
   let image_urls: string[] | undefined;
@@ -499,4 +533,75 @@ export async function getFollowingStatus(
       Authorization: `Bearer ${accessToken}`,
     },
   });
+}
+
+// ---- item photos -----------------------------------------------------------------
+
+// Same limits the API enforces (api/internal/httpapi/item_images.go). The browser
+// checks them first so an obvious mistake is caught before anything is sent.
+export const ITEM_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const ITEM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A message for the user if the file cannot be uploaded, else null. */
+export function checkItemImageFile(file: File): string | null {
+  if (!ITEM_IMAGE_TYPES.includes(file.type)) {
+    return "Choose a JPEG, PNG, WebP or GIF image.";
+  }
+  if (file.size > ITEM_IMAGE_MAX_BYTES) {
+    return "The image is larger than 5 MiB.";
+  }
+  return null;
+}
+
+export async function uploadItemImage(
+  accessToken: string,
+  wishlistId: string,
+  itemId: string,
+  file: File
+) {
+  return request(`/wishlists/${wishlistId}/items/${itemId}/image`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": file.type,
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: file,
+  });
+}
+
+export async function deleteItemImage(
+  accessToken: string,
+  wishlistId: string,
+  itemId: string
+) {
+  return request(`/wishlists/${wishlistId}/items/${itemId}/image`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}
+
+/**
+ * The message to show for a failed photo upload or removal. The API's own detail
+ * is used where it is specific; otherwise the status decides.
+ */
+export function itemImageErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "The photo could not be saved.";
+  }
+  switch (error.status) {
+    case 409:
+      return "This item already has an image link. Remove the link before uploading a photo.";
+    case 413:
+      return "The image is larger than 5 MiB.";
+    case 415:
+      return "Choose a JPEG, PNG, WebP or GIF image.";
+    case 422:
+      return error.detail || "The image could not be used.";
+    case 503:
+      return "Photo uploads are unavailable right now. Try again later.";
+    default:
+      return error.message || "The photo could not be saved.";
+  }
 }
